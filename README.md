@@ -8,7 +8,8 @@ Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoi
 
 ## Fonctions
 - Vue 2D ou 3D, avec les immeubles qui sortent du sol au changement
-- Glisser pour déplacer la carte, pincer pour zoomer, bouton pour recentrer
+- Glisser pour déplacer la carte, pincer pour zoomer, tourner ou incliner à deux doigts, bouton pour recentrer
+- Ville vivante : façades et toits variés dans toutes les villes, monuments, arbres, parcs meublés, reflets sur l'eau
 - Flèches aux virages, noms de rues, feux et radars
 - Garage : 17 voitures low poly, couleurs de carrosserie, de bandes et de jantes au choix ; les roues tournent quand la voiture avance
 - Les voitures de circuit se regardent seulement : elles attendent le mode Course, réservé aux circuits fermés
@@ -37,8 +38,11 @@ Pour les refaire, décompressez les archives dans `SOURCES/a` (Low Poly Car) et 
 
 ```sh
 blender --background --factory-startup --python Tools/make_cars.py -- SOURCES App/Resources/Cars Design/voitures.blend
-blender --background --factory-startup --python Tools/make_models.py -- App/Resources   # arbres, originaux
+blender --background --factory-startup --python Tools/make_models.py -- App/Resources   # arbres, toits et parcs, originaux
 ```
+
+## Décor
+Les façades, les toits et le mobilier des parcs sont inventés à partir du plan des bâtiments et des parcs : ils ne montrent pas la réalité. Un même lieu garde toujours le même décor.
 
 ## Données
 Parcours, feux et radars : © contributeurs OpenStreetMap ([ODbL](https://www.openstreetmap.org/copyright)), via OSRM. Fond de carte : © Mapbox, © OpenStreetMap.
