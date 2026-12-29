@@ -41,7 +41,7 @@ enum MapTheme {
             colorWater: color(0x1B4F86),
             show3dBuildings: false,
             show3dLandmarks: false,
-            show3dTrees: true,
+            show3dTrees: false, // Remplacés par nos arbres ronds.
             showAdminBoundaries: false,
             showHdRoads: detailedRoads,
             showLandmarkIconLabels: false,
