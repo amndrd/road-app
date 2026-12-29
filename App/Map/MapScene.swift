@@ -35,6 +35,7 @@ final class MapScene {
     private let map: MapboxMap
     private var city: CityScene?
     private var ground: GroundScene?
+    private var water: WaterScene?
     private let path: RoutePath
     private let arrows: [TurnArrow]
     private let padding: UIEdgeInsets
@@ -69,6 +70,7 @@ final class MapScene {
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
         attempt { ground = try GroundScene(map: map, plane: path.plane) }
+        attempt { water = try WaterScene(map: map) }
         attempt { city = try CityScene(map: map, plane: path.plane) }
     }
 
@@ -112,6 +114,7 @@ final class MapScene {
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
         ground?.update()
+        water?.update()
     }
 
     /// Déplace la carte librement, le point touché restant sous le doigt.
