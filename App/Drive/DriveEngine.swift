@@ -11,8 +11,8 @@ struct DriveEngine {
 
     /// Retard d'affichage : il faut connaître la position suivante pour interpoler.
     private static let displayDelay = 1.0
-    /// Temps de réponse de la caméra dans les virages.
-    private static let cameraResponse = 0.7
+    /// Temps de réponse de la caméra : assez lent pour voir la voiture de profil dans les virages.
+    private static let cameraResponse = 1.3
 
     private let drive: SimulatedDrive
     private var interpolator = FixInterpolator()

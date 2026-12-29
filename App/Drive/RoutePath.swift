@@ -5,6 +5,8 @@ struct RoutePath {
     let coordinates: [CLLocationCoordinate2D]
     let plane: LocalPlane
     private(set) var steps: [RouteStep] = []
+    private(set) var signals: [CLLocationCoordinate2D] = []
+    private(set) var cameras: [CLLocationCoordinate2D] = []
     private let points: [PlanePoint]
     private let distances: [Double]
 
@@ -39,8 +41,14 @@ struct RoutePath {
                 let modifier: String
                 let street: String
                 let location: [Double]
+                let label: String
+                let cruise: Double
             }
-            struct Properties: Decodable { let steps: [Step] }
+            struct Properties: Decodable {
+                let steps: [Step]
+                let signals: [[Double]]
+                let cameras: [[Double]]
+            }
             let geometry: Geometry
             let properties: Properties
         }
@@ -58,8 +66,11 @@ struct RoutePath {
                 ? path.length
                 : path.distance(nearest: path.plane.point(location), from: distance, window: path.length)
             path.steps.append(RouteStep(distance: distance, street: step.street,
-                                        turn: Self.turn(type: step.type, modifier: step.modifier)))
+                                        turn: Self.turn(type: step.type, modifier: step.modifier),
+                                        label: step.label, cruise: step.cruise))
         }
+        path.signals = feature.properties.signals.compactMap(coordinate)
+        path.cameras = feature.properties.cameras.compactMap(coordinate)
         return path
     }
 
@@ -77,6 +88,10 @@ struct RoutePath {
         case "slight right": return .slightRight
         default: return .straight
         }
+    }
+
+    func step(at distance: Double) -> RouteStep? {
+        steps.last { $0.distance <= distance + 1 && $0.turn != .arrival } ?? steps.first
     }
 
     /// Distance parcourue au point du tracé le plus proche, cherché un peu devant la dernière position connue.
