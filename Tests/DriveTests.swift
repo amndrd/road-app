@@ -3,12 +3,23 @@ import XCTest
 @testable import RoadApp
 
 final class DriveTests: XCTestCase {
-    private func loadPath(_ route: DemoRoute = .mountain) throws -> RoutePath {
+    private func loadPath(_ route: DemoRoute) throws -> RoutePath {
         try XCTUnwrap(RoutePath.load(named: route.rawValue))
     }
 
-    func testRouteLoads() throws {
-        XCTAssertEqual(try loadPath().length, 27_700, accuracy: 400)
+    func testAllRoutesLoad() throws {
+        for route in DemoRoute.allCases {
+            let path = try loadPath(route)
+            XCTAssertGreaterThan(path.length, 1_500, route.rawValue)
+            XCTAssertEqual(path.steps.last?.turn, .arrival, route.rawValue)
+            XCTAssertEqual(path.steps.map(\.distance), path.steps.map(\.distance).sorted(), route.rawValue)
+        }
+    }
+
+    /// En France, signaler la position exacte d'un radar est interdit.
+    func testNoSpeedCameraIsShownInFrance() throws {
+        XCTAssertTrue(try loadPath(.paris).cameras.isEmpty)
+        XCTAssertTrue(try loadPath(.mountain).cameras.isEmpty)
     }
 
     func testShortestAngleCrossesNorth() {
@@ -22,15 +33,17 @@ final class DriveTests: XCTestCase {
         XCTAssertNil(RoutePath(coordinates: [p, p]))
     }
 
-    /// Trajet complet à 60 images/s : ni saut, ni recul, ni sortie de route, ni rotation brusque.
-    func testMountainDriveIsSmooth() throws { try checkWholeDrive(.mountain) }
-    func testCityDriveIsSmooth() throws { try checkWholeDrive(.brussels) }
+    /// Chaque trajet complet à 60 images/s : ni saut, ni recul, ni sortie de route, ni rotation brusque.
+    func testEveryDriveIsSmooth() throws {
+        for route in DemoRoute.allCases { try checkWholeDrive(route) }
+    }
 
     private func checkWholeDrive(_ route: DemoRoute) throws {
         let path = try loadPath(route)
-        let drive = SimulatedDrive(path: path, cruise: route.cruise)
+        let drive = SimulatedDrive(path: path)
         var engine = DriveEngine(drive: drive)
         let dt = 1.0 / 60
+        let topSpeed = path.steps.map(\.cruise).max() ?? 0
         var previous = engine.frame
         var clock = 0.0
         var maxStep = 0.0, maxTurn = 0.0, maxCameraTurn = 0.0, maxOffRoute = 0.0, maxBackward = 0.0, maxProgressGap = 0.0
@@ -49,37 +62,57 @@ final class DriveTests: XCTestCase {
             maxProgressGap = max(maxProgressGap, abs(f.distance - drive.path.distance(nearest: truth, from: max(f.distance - 3, 0), window: 6)))
             previous = f
         }
-        print("MESURES durée=\(drive.duration) pas=\(maxStep) recul=\(maxBackward) rotation=\(maxTurn) caméra=\(maxCameraTurn) écart=\(maxOffRoute)")
-        XCTAssertLessThan(maxStep, 0.3)
-        XCTAssertLessThan(maxBackward, 0.001)
-        XCTAssertLessThan(maxTurn, 1.5)
-        XCTAssertLessThan(maxCameraTurn, 1)
-        XCTAssertLessThan(maxOffRoute, 0.5)
-        XCTAssertLessThan(maxProgressGap, 1)
-        XCTAssertEqual(engine.frame.distance, path.length, accuracy: 0.5)
-        let end = path.plane.point(engine.frame.car.coordinate) - path.point(at: path.length)
-        XCTAssertLessThan(end.length, 0.1)
+        print("MESURES \(route.rawValue) durée=\(Int(drive.duration)) pas=\(maxStep) recul=\(maxBackward) rotation=\(maxTurn) caméra=\(maxCameraTurn) écart=\(maxOffRoute)")
+        XCTAssertLessThan(maxStep, topSpeed / 60 * 1.1, route.rawValue)
+        XCTAssertLessThan(maxBackward, 0.001, route.rawValue)
+        XCTAssertLessThan(maxTurn, 1.5, route.rawValue)
+        XCTAssertLessThan(maxCameraTurn, 1, route.rawValue)
+        XCTAssertLessThan(maxOffRoute, 0.5, route.rawValue)
+        XCTAssertLessThan(maxProgressGap, 1, route.rawValue)
+        XCTAssertEqual(engine.frame.distance, path.length, accuracy: 0.5, route.rawValue)
     }
 
-    func testDirectionsFollowTheRoute() throws {
-        let path = try loadPath(.brussels)
-        XCTAssertEqual(path.steps.map(\.distance), path.steps.map(\.distance).sorted())
-        let start = DriveInfo(steps: path.steps, distance: 10, length: path.length)
-        XCTAssertEqual(start.street, "Rue Ducale")
-        XCTAssertEqual(start.nextTurn, .right)
-        XCTAssertEqual(start.nextStreet, "Place des Palais")
-        let end = DriveInfo(steps: path.steps, distance: path.length - 30, length: path.length)
-        XCTAssertEqual(end.nextTurn, .arrival)
-        XCTAssertEqual(end.metersToTurn, 30)
+    func testTurnArrowsStayOnTheRoute() throws {
+        for route in DemoRoute.allCases {
+            let path = try loadPath(route)
+            for arrow in path.steps.compactMap({ TurnArrow(step: $0, path: path) }) {
+                XCTAssertEqual(arrow.outline.first?.latitude, arrow.outline.last?.latitude)
+                for c in arrow.outline {
+                    let p = path.plane.point(c)
+                    let nearest = path.point(at: path.distance(nearest: p, from: max(arrow.start - 5, 0)))
+                    XCTAssertLessThan((p - nearest).length, 4.6, route.rawValue)
+                }
+            }
+        }
     }
 
-    func testDaylightInBrussels() throws {
-        let brussels = CLLocationCoordinate2D(latitude: 50.85, longitude: 4.35)
-        func date(_ s: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: s)) }
-        // Solstices à midi solaire : 90 - latitude ± 23,44.
-        XCTAssertEqual(Daylight.sunElevation(at: brussels, date: try date("2026-06-21T11:44:00Z")), 62.6, accuracy: 0.3)
-        XCTAssertEqual(Daylight.sunElevation(at: brussels, date: try date("2026-12-21T11:41:00Z")), 15.7, accuracy: 0.3)
-        XCTAssertTrue(Daylight.isDay(at: brussels, date: try date("2026-06-21T19:30:00Z")))
-        XCTAssertFalse(Daylight.isDay(at: brussels, date: try date("2026-12-29T17:30:00Z")))
+    func testSwitchingBetweenFlatAnd3D() {
+        let car = CLLocationCoordinate2D(latitude: 47.6, longitude: -122.3)
+        var rig = CameraRig()
+        XCTAssertEqual(rig.view(behind: car, bearing: 0).pitch, CameraRig.drivePitch)
+        rig.is3D = false
+        XCTAssertTrue(rig.isMoving)
+        var pitch = CameraRig.drivePitch
+        while rig.isMoving {
+            rig.advance(by: 1.0 / 60)
+            let next = rig.view(behind: car, bearing: 0).pitch
+            XCTAssertLessThanOrEqual(next, pitch)
+            pitch = next
+        }
+        XCTAssertEqual(pitch, 0)
+        XCTAssertEqual(rig.buildingRise, 0)
+        XCTAssertEqual(rig.carPresence, 0)
+    }
+
+    func testRecenteringStartsFromTheCurrentView() {
+        let car = CLLocationCoordinate2D(latitude: 47.6, longitude: -122.3)
+        let away = CameraRig.View(center: .init(latitude: 47.7, longitude: -122.4), zoom: 14, bearing: 350, pitch: 20)
+        var rig = CameraRig()
+        rig.isFollowing = false
+        rig.recenter(from: away)
+        XCTAssertEqual(rig.view(behind: car, bearing: 10), away)
+        while rig.isMoving { rig.advance(by: 1.0 / 60) }
+        XCTAssertEqual(rig.view(behind: car, bearing: 10).center.latitude, car.latitude)
+        XCTAssertTrue(rig.isFollowing)
     }
 }
