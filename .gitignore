@@ -5,3 +5,6 @@ DerivedData/
 xcuserdata/
 # Clé Mapbox : ne jamais versionner
 Config/Secrets.xcconfig
+# Archives Sketchfab d'origine
+/*.zip
+*.blend1
