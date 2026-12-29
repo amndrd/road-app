@@ -47,4 +47,19 @@ final class GestureTests: XCTestCase {
         // Le nouveau lieu démarre à l'arrêt.
         XCTAssertTrue(app.buttons["Lecture"].waitForExistence(timeout: 10))
     }
+
+    func testChoosingACarInTheGarage() {
+        let app = launch()
+        app.buttons["Garage"].tap()
+        let choose = app.buttons["Choisir cette voiture"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        app.buttons["Circuit"].tap()
+        app.buttons["GT"].tap()
+        XCTAssertFalse(choose.isEnabled)
+        app.buttons["Quotidien"].tap()
+        app.buttons["SUV"].tap()
+        XCTAssertTrue(choose.isEnabled)
+        choose.tap()
+        XCTAssertTrue(app.buttons["Lecture"].waitForExistence(timeout: 5))
+    }
 }

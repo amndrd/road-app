@@ -14,6 +14,8 @@ final class DriveController {
     let path: RoutePath
     let arrows: [TurnArrow]
     let start: DriveEngine.Frame
+    /// Voiture affichée ; la changer se voit tout de suite sur la carte.
+    @ObservationIgnored var style: CarStyle { didSet { refresh() } }
 
     @ObservationIgnored weak var scene: MapScene? { didSet { refresh() } }
     @ObservationIgnored private(set) var rig = CameraRig()
@@ -23,9 +25,10 @@ final class DriveController {
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var isRigFrozen = false
 
-    init?(route: DemoRoute) {
+    init?(route: DemoRoute, style: CarStyle) {
         guard let path = RoutePath.load(named: route.rawValue) else { return nil }
         self.route = route
+        self.style = style
         self.path = path
         arrows = path.steps.compactMap { TurnArrow(step: $0, path: path) }
         drive = SimulatedDrive(path: path)
@@ -87,7 +90,7 @@ final class DriveController {
         }
     }
 
-    func refresh() { scene?.draw(engine.frame, rig: rig) }
+    func refresh() { scene?.draw(engine.frame, rig: rig, style: style) }
 
     // MARK: Animation
 

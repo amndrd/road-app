@@ -78,6 +78,12 @@ enum MapBadges {
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .padding(2))
 
+    /// Halo clair au sol, sous la voiture.
+    static let glow = image(
+        RadialGradient(colors: [Color(red: 0.62, green: 0.91, blue: 1), Color(red: 0.62, green: 0.91, blue: 1).opacity(0)],
+                       center: .center, startRadius: 14, endRadius: 62)
+            .frame(width: 124, height: 124))
+
     static let puck = image(
         Image(systemName: "location.north.fill")
             .font(.system(size: 26, weight: .bold))

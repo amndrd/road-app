@@ -31,7 +31,7 @@ struct DriveMapView: View {
                             .slot(.bottom)
                     }
                     lights
-                    bridgeEdges
+                    detailedRoads
                     buildings
                     trees
                     routeLines
@@ -48,6 +48,7 @@ struct DriveMapView: View {
                                                  compass: .init(visibility: .hidden),
                                                  logo: .init(margins: CGPoint(x: 16, y: 6)),
                                                  attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
+                .onMapIdle { _ in scene?.mapDidLoad() }
                 .onStyleLoaded { _ in
                     guard let map = proxy.map else { return }
                     let scene = MapScene(map: map, controller: controller, size: geometry.size)
@@ -116,32 +117,33 @@ struct DriveMapView: View {
             .slot(.middle)
     }
 
-    /// Gros bord bleu nuit le long des ponts et des bretelles en hauteur.
-    @MapContentBuilder private var bridgeEdges: some MapContent {
-        VectorSource(id: "detailed-roads").url("mapbox://mapbox.hd-road-v1-bounded")
-        LineLayer(id: "bridge-edges", source: "detailed-roads")
+    /// Routes détaillées, lues pour connaître la hauteur des ponts.
+    @MapContentBuilder private var detailedRoads: some MapContent {
+        VectorSource(id: ID.detailedRoads).url("mapbox://mapbox.hd-road-v1-bounded")
+        // Une source ne charge que si une couche l'utilise ; celle-ci reste invisible.
+        LineLayer(id: "detailed-roads-loader", source: ID.detailedRoads)
             .sourceLayer("hd_road_line")
             .minZoom(16)
-            .filter(Exp(.all) {
-                Exp(.eq) { Exp(.get) { "class" }; "edge" }
-                Exp(.gt) { Exp(.get) { "level" }; 0 }
-                Exp(.neq) { Exp(.get) { "type" }; "bridge_edge" } // raccords en travers de la route
-            })
-            .lineElevationReference(.hdRoadMarkup)
-            .lineColor(MapTheme.bridgeEdge)
-            .lineWidth(Exp(.interpolate) {
-                Exp(.exponential) { 2 }
-                Exp(.zoom)
-                16
-                1.5
-                18
-                8.0
-                21
-                64.0
-            })
-            .lineJoin(.round)
-            .lineEmissiveStrength(0.6)
-            .slot(.middle)
+            .lineOpacity(0)
+    }
+
+    /// Ligne redessinée en roulant ; `lineMetrics` permet d'y faire varier couleur et hauteur.
+    private static func liveLine(_ id: String) -> GeoJSONSource {
+        var source = GeoJSONSource(id: id)
+        source.data = .featureCollection(FeatureCollection(features: []))
+        source.lineMetrics = true
+        source.tolerance = 0
+        return source
+    }
+
+    /// Hauteur entre les deux bouts d'un petit morceau de ligne.
+    private static let slope = Exp(.interpolate) {
+        Exp(.linear)
+        Exp(.lineProgress)
+        0
+        Exp(.get) { "from" }
+        1
+        Exp(.get) { "to" }
     }
 
     /// Mêmes emplacements que les arbres de Mapbox, avec nos boules vert canard.
@@ -189,25 +191,64 @@ struct DriveMapView: View {
 
     @MapContentBuilder private var routeLines: some MapContent {
         routeSource
-        LineLayer(id: ID.travelledLine, source: ID.route)
-            .lineColor(MapTheme.travelled)
+        // Le chemin parcouru s'efface peu à peu derrière la voiture.
+        Self.liveLine(ID.trail)
+        LineLayer(id: "trail-line", source: ID.trail)
+            .lineGradient(Exp(.interpolate) {
+                Exp(.linear); Exp(.lineProgress)
+                0
+                MapTheme.travelled.withAlphaComponent(0)
+                0.8
+                MapTheme.travelled
+            })
             .lineWidth(Self.roadWidth(0.9))
-            .lineJoin(.round)
+            .lineJoin(.miter)
             .lineEmissiveStrength(0.8)
+            .lineOcclusionOpacity(0.45)
+            .lineElevationReference(.ground)
+            .lineZOffset(Self.slope)
+            .slot(.middle)
+        // Sous la voiture, qui cache le passage du bleu au gris. Pas de partie translucide ici :
+        // la ligne se verrait à travers la carrosserie.
+        Self.liveLine(ID.underCar)
+        LineLayer(id: "under-car-line", source: ID.underCar)
+            .lineGradient(Exp(.interpolate) {
+                Exp(.linear); Exp(.lineProgress)
+                0.35
+                MapTheme.travelled
+                0.6
+                MapTheme.route
+            })
+            .lineBorderGradient(Exp(.interpolate) {
+                Exp(.linear); Exp(.lineProgress)
+                0.35
+                MapTheme.travelled
+                0.6
+                MapTheme.routeEdge
+            })
+            .lineBorderWidth(1.6)
+            .lineWidth(Self.roadWidth(1))
+            .lineJoin(.miter)
+            .lineEmissiveStrength(1)
+            .lineOcclusionOpacity(0)
+            .lineElevationReference(.ground)
+            .lineZOffset(Self.slope)
             .slot(.middle)
         LineLayer(id: ID.routeLine, source: ID.route)
             .lineColor(MapTheme.route)
             .lineWidth(Self.roadWidth(1))
             .lineBorderColor(MapTheme.routeEdge)
             .lineBorderWidth(1.6)
-            .lineJoin(.round)
+            .lineJoin(.miter) // une jointure ronde se superpose et raie les parties translucides
             .lineEmissiveStrength(1)
             .lineOcclusionOpacity(0.55)
+            .lineElevationReference(.ground)
             .slot(.middle)
 
         GeoJSONSource(id: ID.arrows).data(.featureCollection(FeatureCollection(features: [])))
         FillLayer(id: "arrow-fill", source: ID.arrows)
             .fillColor(.white)
+            .fillZOffset(Exp(.get) { "height" })
             .fillEmissiveStrength(1)
             .minZoom(15.5)
             .slot(.middle)
@@ -217,6 +258,8 @@ struct DriveMapView: View {
             .lineJoin(.round)
             .lineEmissiveStrength(1)
             .lineOcclusionOpacity(0.4)
+            .lineElevationReference(.ground)
+            .lineZOffset(Exp(.get) { "height" })
             .minZoom(15.5)
             .slot(.middle)
     }
@@ -249,24 +292,33 @@ struct DriveMapView: View {
     @MapContentBuilder private var car: some MapContent {
         GeoJSONSource(id: ID.position)
             .data(.feature(Feature(geometry: .point(Point(controller.start.car.coordinate)))))
-        CircleLayer(id: ID.glowLayer, source: ID.position)
-            .circleColor(UIColor(hex: 0x9FE9FF))
-            .circleRadius(44)
-            .circleBlur(1)
-            .circlePitchAlignment(.map)
-            .circleEmissiveStrength(1)
+        SymbolLayer(id: ID.glowLayer, source: ID.position)
+            .iconImage("glow")
+            .iconPitchAlignment(.map)
+            .iconAllowOverlap(true)
+            .iconIgnorePlacement(true)
+            .iconEmissiveStrength(1)
+            .iconOpacity(Exp(.get) { "glow" })
+            .symbolZOffset(Exp(.get) { "height" })
             .slot(.middle)
-        if let url = MapScene.carURL {
+        if let url = controller.style.model.url {
             let start = controller.start.car
             ModelSource(id: ID.car).models([
                 Model(id: ID.carModel, uri: url,
                       position: [start.coordinate.longitude, start.coordinate.latitude],
                       orientation: [0, 0, start.bearing + 180])
             ])
+            // La voiture pleine est cachée par ce qui passe devant elle : pont ou immeuble.
             ModelLayer(id: ID.carLayer, source: ID.car)
+                .modelType(.common3d)
+                .modelScale(Self.carScale)
+                .modelEmissiveStrength(0.35)
+            // Sa copie translucide se dessine par-dessus tout : on devine la partie cachée.
+            ModelLayer(id: ID.carGhost, source: ID.car)
                 .modelType(.locationIndicator)
                 .modelScale(Self.carScale)
                 .modelEmissiveStrength(0.35)
+                .modelOpacity(MapScene.hiddenCarOpacity)
         }
         SymbolLayer(id: ID.puckLayer, source: ID.position)
             .iconImage("puck")
@@ -280,13 +332,14 @@ struct DriveMapView: View {
             .iconImage(Exp(.image) { Exp(.get) { "street" } })
             .iconAnchor(.top)
             .iconOffset(x: 0, y: 30)
+            .symbolZOffset(Exp(.get) { "height" })
             .iconAllowOverlap(true)
             .iconIgnorePlacement(true)
             .iconEmissiveStrength(1)
     }
 
     /// Plus grande que nature pour rester lisible, comme dans la vidéo ; taille constante à l'écran en reculant.
-    private static let carScale = Exp(.interpolate) {
+    static let carScale = Exp(.interpolate) {
         Exp(.exponential) { 0.5 }
         Exp(.zoom)
         14.0
@@ -300,6 +353,7 @@ struct DriveMapView: View {
     // MARK: Panneaux
 
     @MapContentBuilder private var signs: some MapContent {
+        StyleImage(id: "glow", image: MapBadges.glow)
         StyleImage(id: "puck", image: MapBadges.puck)
         StyleImage(id: "signal", image: MapBadges.signal)
         StyleImage(id: "speed-camera", image: MapBadges.speedCamera)

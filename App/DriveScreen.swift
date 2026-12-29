@@ -3,6 +3,9 @@ import SwiftUI
 struct DriveScreen: View {
     let controller: DriveController
     @Binding var route: DemoRoute
+    let garage: Garage
+
+    @State private var isGarageOpen = false
 
     @State private var zoomAtPinchStart: Double?
 
@@ -16,9 +19,11 @@ struct DriveScreen: View {
             })
             .simultaneousGesture(pinch)
             .overlay(alignment: .bottomTrailing) { cameraButtons }
-            .overlay(alignment: .bottomLeading) { placeMenu }
+            .overlay(alignment: .bottomLeading) { leadingButtons }
             .overlay(alignment: .bottom) { playButton }
             .preferredColorScheme(.dark)
+            .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
+            .onChange(of: garage.style) { _, style in controller.style = style }
             #if DEBUG
             .task {
                 // Options de lancement : « -autoplay YES », « -skip 600 » (secondes), « -zoomout 2 »,
@@ -29,6 +34,7 @@ struct DriveScreen: View {
                 if options.bool(forKey: "flat") { controller.toggle3D() }
                 if options.object(forKey: "blend") != nil { controller.freeze(blend: options.double(forKey: "blend")) }
                 if options.bool(forKey: "autoplay") { controller.play() }
+                isGarageOpen = options.bool(forKey: "garage")
             }
             #endif
     }
@@ -58,6 +64,21 @@ struct DriveScreen: View {
         .padding(.bottom, 34)
     }
 
+    private var leadingButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                controller.pause()
+                isGarageOpen = true
+            } label: {
+                Image(systemName: "car.fill").modifier(RoundControl())
+            }
+            .accessibilityLabel("Garage")
+            placeMenu
+        }
+        .padding(.leading, 16)
+        .padding(.bottom, 34)
+    }
+
     private var placeMenu: some View {
         Menu {
             Picker("Lieu", selection: $route) {
@@ -67,8 +88,6 @@ struct DriveScreen: View {
             Image(systemName: "map.fill").modifier(RoundControl())
         }
         .accessibilityLabel("Changer de lieu")
-        .padding(.leading, 16)
-        .padding(.bottom, 34)
     }
 
     private var playButton: some View {
