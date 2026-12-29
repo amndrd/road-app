@@ -1,14 +1,53 @@
-@_spi(Experimental) import MapboxMaps // pour lineWidthUnit
+@_spi(Experimental) import MapboxMaps // pour les arêtes arrondies des immeubles
 import SwiftUI
 
+/// Contenu fixe de la carte. Ce qui bouge est dessiné par `MapScene`.
 struct DriveMapView: View {
     let controller: DriveController
-    let camera: CameraPreset
-    let theme: MapTheme
+    @State private var scene: MapScene?
 
-    private static let carSource = "car"
-    private static let carModel = "car-model"
-    private static let carURL = Bundle.main.url(forResource: "car-grey", withExtension: "glb")
+    private typealias ID = MapScene.ID
+
+    var body: some View {
+        GeometryReader { geometry in
+            MapReader { proxy in
+                Map(initialViewport: .camera(center: controller.start.car.coordinate,
+                                             zoom: CameraRig.driveZoom,
+                                             bearing: controller.start.cameraBearing,
+                                             pitch: CameraRig.drivePitch)) {
+                    if controller.route.showsTerrain {
+                        Self.relief
+                        Terrain(sourceId: "relief").exaggeration(1)
+                    }
+                    lights
+                    buildings
+                    routeLines
+                    signs
+                    car
+                }
+                .mapStyle(MapTheme.style(detailedRoads: true))
+                .gestureOptions(GestureOptions(pinchEnabled: !controller.isFollowing,
+                                               rotateEnabled: !controller.isFollowing,
+                                               doubleTapToZoomInEnabled: !controller.isFollowing,
+                                               doubleTouchToZoomOutEnabled: !controller.isFollowing,
+                                               quickZoomEnabled: !controller.isFollowing))
+                .ornamentOptions(OrnamentOptions(scaleBar: .init(visibility: .hidden),
+                                                 compass: .init(visibility: .hidden),
+                                                 logo: .init(margins: CGPoint(x: 16, y: 6)),
+                                                 attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
+                .onStyleLoaded { _ in
+                    guard let map = proxy.map else { return }
+                    let scene = MapScene(map: map, controller: controller, size: geometry.size)
+                    self.scene = scene
+                    controller.scene = scene
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .onDisappear { controller.stop() }
+    }
+
+    // MARK: Décor
 
     private static let relief: RasterDemSource = {
         var source = RasterDemSource(id: "relief")
@@ -18,140 +57,249 @@ struct DriveMapView: View {
         return source
     }()
 
-    private static let routeLayers = ["route-glow", "route-line"]
+    /// Lumière douce et bleutée, sans reflets : tout paraît mat, comme une maquette.
+    @MapContentBuilder private var lights: some MapContent {
+        AmbientLight(id: "ambient")
+            .color(UIColor(hex: 0xDCEAFF))
+            .intensity(0.62)
+        DirectionalLight(id: "sun")
+            .color(UIColor(hex: 0xFFF1E6))
+            .intensity(0.42)
+            .direction(azimuthal: 215, polar: 38)
+            .castShadows(true)
+            .shadowIntensity(0.35)
+        Atmosphere()
+            .range(start: 1.2, end: 9)
+            .color(MapTheme.fog)
+            .highColor(MapTheme.fog)
+            .spaceColor(MapTheme.fog)
+            .horizonBlend(0.1)
+            .starIntensity(0)
+    }
 
-    private static func route(_ coordinates: [CLLocationCoordinate2D]) -> GeoJSONSource {
-        var source = GeoJSONSource(id: "route")
-        source.data = .geometry(.lineString(LineString(coordinates)))
-        source.lineMetrics = true // nécessaire pour effacer la partie parcourue
+    @MapContentBuilder private var buildings: some MapContent {
+        VectorSource(id: "streets").url("mapbox://mapbox.mapbox-streets-v8")
+        // Empreinte visible à plat, d'où l'immeuble sort en 3D.
+        FillLayer(id: "building-footprints", source: "streets")
+            .sourceLayer("building")
+            .minZoom(14)
+            .fillColor(UIColor(hex: 0x37476F))
+            .fillEmissiveStrength(0.6)
+            .slot(.bottom)
+        FillExtrusionLayer(id: ID.buildings, source: "streets")
+            .sourceLayer("building")
+            .minZoom(14)
+            .filter(Exp(.all) {
+                Exp(.eq) { Exp(.get) { "extrude" }; "true" }
+                Exp(.eq) { Exp(.get) { "underground" }; "false" }
+            })
+            .fillExtrusionColor(Self.buildingColor)
+            .fillExtrusionHeight(Exp(.get) { "height" })
+            .fillExtrusionBase(Exp(.get) { "min_height" })
+            .fillExtrusionVerticalGradient(true)
+            .fillExtrusionEdgeRadius(0.3)
+            .fillExtrusionAmbientOcclusionIntensity(0.35)
+            .fillExtrusionAmbientOcclusionRadius(4)
+            .slot(.middle)
+    }
+
+    /// Une teinte par immeuble, toujours la même pour un immeuble donné.
+    private static var buildingColor: Exp {
+        Exp(.match) {
+            Exp(.mod) { Exp(.toNumber) { Exp(.id) }; 4 }
+            0
+            MapTheme.buildings[0]
+            1
+            MapTheme.buildings[1]
+            2
+            MapTheme.buildings[2]
+            MapTheme.buildings[3]
+        }
+    }
+
+    // MARK: Itinéraire
+
+    @MapContentBuilder private var routeLines: some MapContent {
+        routeSource
+        LineLayer(id: ID.travelledLine, source: ID.route)
+            .lineColor(MapTheme.travelled)
+            .lineWidth(Self.roadWidth(0.9))
+            .lineJoin(.round)
+            .lineEmissiveStrength(0.8)
+            .slot(.middle)
+        LineLayer(id: ID.routeLine, source: ID.route)
+            .lineColor(MapTheme.route)
+            .lineWidth(Self.roadWidth(1))
+            .lineBorderColor(MapTheme.routeEdge)
+            .lineBorderWidth(1.6)
+            .lineJoin(.round)
+            .lineEmissiveStrength(1)
+            .lineOcclusionOpacity(0.55)
+            .slot(.middle)
+
+        GeoJSONSource(id: ID.arrows).data(.featureCollection(FeatureCollection(features: [])))
+        FillLayer(id: "arrow-fill", source: ID.arrows)
+            .fillColor(.white)
+            .fillEmissiveStrength(1)
+            .minZoom(15.5)
+            .slot(.middle)
+        LineLayer(id: "arrow-edge", source: ID.arrows)
+            .lineColor(MapTheme.routeEdge)
+            .lineWidth(2)
+            .lineJoin(.round)
+            .lineEmissiveStrength(1)
+            .lineOcclusionOpacity(0.4)
+            .minZoom(15.5)
+            .slot(.middle)
+    }
+
+    private var routeSource: GeoJSONSource {
+        var source = GeoJSONSource(id: ID.route)
+        source.data = .geometry(.lineString(LineString(controller.path.coordinates)))
+        source.lineMetrics = true // nécessaire pour séparer le trajet parcouru du trajet restant
         return source
     }
 
-    /// Presque à l'échelle de près ; en reculant, la voiture garde sa taille à l'écran pour rester visible.
+    /// Environ une voie de large de près, sans devenir un fil quand on recule.
+    private static func roadWidth(_ factor: Double) -> Exp {
+        Exp(.interpolate) {
+            Exp(.exponential) { 2 }
+            Exp(.zoom)
+            13
+            4.5 * factor
+            16
+            7.0 * factor
+            18
+            17.0 * factor
+            21
+            130.0 * factor
+        }
+    }
+
+    // MARK: Voiture
+
+    @MapContentBuilder private var car: some MapContent {
+        GeoJSONSource(id: ID.position)
+            .data(.feature(Feature(geometry: .point(Point(controller.start.car.coordinate)))))
+        CircleLayer(id: ID.glowLayer, source: ID.position)
+            .circleColor(UIColor(hex: 0x9FE9FF))
+            .circleRadius(44)
+            .circleBlur(1)
+            .circlePitchAlignment(.map)
+            .circleEmissiveStrength(1)
+            .slot(.middle)
+        if let url = MapScene.carURL {
+            let start = controller.start.car
+            ModelSource(id: ID.car).models([
+                Model(id: ID.carModel, uri: url,
+                      position: [start.coordinate.longitude, start.coordinate.latitude],
+                      orientation: [0, 0, start.bearing + 180])
+            ])
+            ModelLayer(id: ID.carLayer, source: ID.car)
+                .modelType(.locationIndicator)
+                .modelScale(Self.carScale)
+                .modelEmissiveStrength(0.35)
+        }
+        SymbolLayer(id: ID.puckLayer, source: ID.position)
+            .iconImage("puck")
+            .iconRotate(Exp(.get) { "bearing" })
+            .iconRotationAlignment(.map)
+            .iconPitchAlignment(.map)
+            .iconAllowOverlap(true)
+            .iconIgnorePlacement(true)
+            .iconEmissiveStrength(1)
+        SymbolLayer(id: ID.streetLayer, source: ID.position)
+            .iconImage(Exp(.image) { Exp(.get) { "street" } })
+            .iconAnchor(.top)
+            .iconOffset(x: 0, y: 30)
+            .iconAllowOverlap(true)
+            .iconIgnorePlacement(true)
+            .iconEmissiveStrength(1)
+    }
+
+    /// Plus grande que nature pour rester lisible, comme dans la vidéo ; taille constante à l'écran en reculant.
     private static let carScale = Exp(.interpolate) {
         Exp(.exponential) { 0.5 }
         Exp(.zoom)
-        15.0
-        [15.9, 15.9, 15.9]
-        18.6
-        [1.3, 1.3, 1.3]
+        14.0
+        [51.2, 51.2, 51.2]
+        18.0
+        [3.2, 3.2, 3.2]
+        20.0
+        [1.6, 1.6, 1.6]
     }
 
-    var body: some View {
-        GeometryReader { geometry in
-            MapReader { proxy in
-                Map(initialViewport: .camera(center: controller.start.car.coordinate,
-                                             zoom: camera.zoom,
-                                             bearing: controller.start.cameraBearing,
-                                             pitch: camera.pitch)) {
-                    if camera.showsTerrain {
-                        Self.relief
-                        Terrain(sourceId: "relief").exaggeration(1)
-                    }
+    // MARK: Panneaux
 
-                    Atmosphere()
-                        .range(start: 0.6, end: 7)
-                        .color(theme.fog)
-                        .highColor(theme.sky)
-                        .spaceColor(theme.sky)
-                        .horizonBlend(0.08)
-                        .starIntensity(0)
+    @MapContentBuilder private var signs: some MapContent {
+        StyleImage(id: "puck", image: MapBadges.puck)
+        StyleImage(id: "signal", image: MapBadges.signal)
+        StyleImage(id: "speed-camera", image: MapBadges.speedCamera)
+        StyleImage(id: "park", image: MapBadges.park)
+        StyleImage(id: "side-street", image: MapBadges.sideStreet)
+        StyleImage(id: "destination", image: MapBadges.destination)
 
-                    Self.route(controller.path.coordinates)
-                    LineLayer(id: Self.routeLayers[0], source: "route")
-                        .lineColor(MapTheme.accent)
-                        .lineWidth(5)
-                        .lineWidthUnit(.meters)
-                        .lineBlur(14)
-                        .lineOpacity(theme.glowOpacity)
-                        .lineEmissiveStrength(1)
-                        .slot(.middle)
-                    LineLayer(id: Self.routeLayers[1], source: "route")
-                        .lineColor(MapTheme.accent)
-                        .lineWidth(1.7)
-                        .lineWidthUnit(.meters)
-                        .lineJoin(.round)
-                        .lineEmissiveStrength(1)
-                        .slot(.middle)
+        SymbolLayer(id: "parks", source: "streets")
+            .sourceLayer("poi_label")
+            .minZoom(14.5)
+            .filter(Exp(.eq) { Exp(.get) { "maki" }; "park" })
+            .iconImage("park")
+            .textField(Exp(.get) { "name" })
+            .textFont(["DIN Pro Medium", "Arial Unicode MS Regular"])
+            .textSize(14)
+            .textMaxWidth(8)
+            .textAnchor(.top)
+            .textOffset(x: 0, y: 1)
+            .textColor(MapTheme.parkText)
+            .textHaloColor(MapTheme.ground)
+            .textHaloWidth(1.4)
+            .textEmissiveStrength(1)
+            .iconEmissiveStrength(1)
 
-                    if let model = Self.model(for: controller.start.car) {
-                        ModelSource(id: Self.carSource).models([model])
-                        ModelLayer(id: "car-layer", source: Self.carSource)
-                            .modelType(.locationIndicator)
-                            .modelScale(Self.carScale)
-                            .modelEmissiveStrength(theme.carEmission)
-                    }
-                }
-                .mapStyle(theme.style)
-                .gestureOptions(GestureOptions(panEnabled: false,
-                                               pinchEnabled: false,
-                                               rotateEnabled: false,
-                                               pitchEnabled: false,
-                                               doubleTapToZoomInEnabled: false,
-                                               doubleTouchToZoomOutEnabled: false,
-                                               quickZoomEnabled: false))
-                .ornamentOptions(OrnamentOptions(scaleBar: .init(visibility: .hidden),
-                                                 compass: .init(visibility: .hidden),
-                                                 logo: .init(margins: CGPoint(x: 16, y: 6)),
-                                                 attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
-                .onStyleLoaded { _ in
-                    // Voiture dans le bas de l'écran : on voit loin devant.
-                    let padding = UIEdgeInsets(top: geometry.size.height * 0.22, left: 0, bottom: 0, right: 0)
-                    controller.onFrame = { [weak map = proxy.map, weak controller, camera] frame in
-                        guard let map, let controller else { return }
-                        Self.apply(frame, of: controller, to: map, camera: camera, padding: padding)
-                    }
-                    controller.refresh()
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .onDisappear { controller.pause() }
+        SymbolLayer(id: ID.sideStreets, source: "streets")
+            .sourceLayer("road")
+            .minZoom(17)
+            .filter(MapScene.sideStreets(except: ""))
+            .symbolPlacement(.lineCenter)
+            .iconImage("side-street")
+            .iconTextFit(.both)
+            .iconTextFitPadding(UIEdgeInsets(top: 3, left: 6, bottom: 3, right: 6))
+            .iconRotationAlignment(.viewport)
+            .iconPitchAlignment(.viewport)
+            .textField(Exp(.get) { "name" })
+            .textFont(["DIN Pro Medium", "Arial Unicode MS Regular"])
+            .textSize(12)
+            .textRotationAlignment(.viewport)
+            .textPitchAlignment(.viewport)
+            .textPadding(80)
+            .textColor(UIColor(hex: 0xDDE3F7))
+            .textEmissiveStrength(1)
+            .iconEmissiveStrength(1)
+
+        points("signals", controller.path.signals, image: "signal", minZoom: 15.5, overlap: false)
+        points("cameras", controller.path.cameras, image: "speed-camera", minZoom: 13)
+        points("end", controller.path.coordinates.suffix(1), image: "destination", minZoom: 0)
+
+        GeoJSONSource(id: ID.turns).data(.featureCollection(FeatureCollection(features: [])))
+        SymbolLayer(id: "turn-bubbles", source: ID.turns)
+            .iconImage(Exp(.image) { Exp(.get) { "image" } })
+            .iconAnchor(.bottomLeft)
+            .iconOffset(x: 6, y: -4)
+            .iconAllowOverlap(true)
+            .iconEmissiveStrength(1)
     }
 
-    private static func model(for car: CarPose) -> Model? {
-        guard let carURL else { return nil }
-        // L'avant du modèle pointe à l'opposé du nord, d'où les 180°.
-        return Model(id: carModel,
-                     uri: carURL,
-                     position: [car.coordinate.longitude, car.coordinate.latitude],
-                     orientation: [0, 0, car.bearing + 180])
-    }
-
-    /// Pente du terrain entre la gauche et la droite de la voiture, en degrés.
-    /// Mapbox incline le modèle selon le relief brut, alors qu'une vraie route est à plat en largeur.
-    private static func sideTilt(of car: CarPose, on map: MapboxMap) -> Double {
-        let plane = LocalPlane(origin: car.coordinate)
-        let right = PlanePoint.direction(bearing: car.bearing + 90) * 3
-        guard let high = map.elevation(at: plane.coordinate(right * -1)),
-              let low = map.elevation(at: plane.coordinate(right)) else { return 0 }
-        return atan2(high - low, 6) * 180 / .pi
-    }
-
-    @MainActor
-    private static func apply(_ frame: DriveEngine.Frame,
-                              of controller: DriveController, to map: MapboxMap, camera: CameraPreset, padding: UIEdgeInsets) {
-        if let carURL {
-            let model: [String: Any] = [
-                "uri": carURL.absoluteString,
-                "position": [frame.car.coordinate.longitude, frame.car.coordinate.latitude],
-                "orientation": [0, sideTilt(of: frame.car, on: map), frame.car.bearing + 180]
-            ]
-            do {
-                try map.setSourceProperty(for: carSource, property: "models", value: [carModel: model])
-            } catch {
-                assertionFailure("Voiture non mise à jour : \(error)")
-            }
-        }
-        // Le ruban ne se dessine que devant la voiture.
-        let done = min(frame.distance / controller.path.length, 1)
-        for layer in routeLayers {
-            try? map.setLayerProperty(for: layer, property: "line-trim-offset", value: [0, done])
-        }
-        map.setCamera(to: CameraOptions(center: frame.car.coordinate,
-                                        padding: padding,
-                                        zoom: camera.zoom - controller.zoomOut,
-                                        bearing: frame.cameraBearing,
-                                        pitch: camera.pitch(zoomOut: controller.zoomOut)))
+    @MapContentBuilder
+    private func points(_ id: String, _ coordinates: some Sequence<CLLocationCoordinate2D>,
+                        image: String, minZoom: Double, overlap: Bool = true) -> some MapContent {
+        GeoJSONSource(id: id).data(.featureCollection(FeatureCollection(features: coordinates.map {
+            Feature(geometry: .point(Point($0)))
+        })))
+        SymbolLayer(id: "\(id)-icons", source: id)
+            .iconImage(image)
+            .iconAnchor(.bottom)
+            .iconAllowOverlap(overlap)
+            .iconEmissiveStrength(1)
+            .minZoom(minZoom)
     }
 }

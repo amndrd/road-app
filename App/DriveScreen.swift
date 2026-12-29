@@ -2,127 +2,91 @@ import SwiftUI
 
 struct DriveScreen: View {
     let controller: DriveController
-    let camera: CameraPreset
+    @Binding var route: DemoRoute
 
     @State private var zoomAtPinchStart: Double?
 
     var body: some View {
-        // Vérifie chaque minute s'il faut passer du clair au sombre.
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let theme = MapTheme(isDay: isDay(at: context.date))
-            DriveMapView(controller: controller, camera: camera, theme: theme)
-                .overlay { Color.clear.contentShape(Rectangle()).gesture(pinch) }
-                .overlay(alignment: .top) { TurnCard(info: controller.info).padding(.top, 8) }
-                .overlay(alignment: .bottom) { DriveBar(controller: controller).padding(.bottom, 34) }
-                .environment(\.colorScheme, theme.isDay ? .light : .dark)
-                .preferredColorScheme(theme.isDay ? .light : .dark)
-        }
-        #if DEBUG
-        .task {
-            // Options de lancement : « -autoplay YES », « -skip 600 » (secondes), « -zoomout 2 », « -moment day|night ».
-            let options = UserDefaults.standard
-            controller.zoomOut = options.double(forKey: "zoomout")
-            controller.skip(options.double(forKey: "skip"))
-            if options.bool(forKey: "autoplay") { controller.play() }
-        }
-        #endif
+        DriveMapView(controller: controller)
+            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in
+                if zoomAtPinchStart == nil { controller.releaseCamera() }
+            })
+            .simultaneousGesture(RotateGesture(minimumAngleDelta: .degrees(12)).onChanged { _ in
+                controller.releaseCamera()
+            })
+            .simultaneousGesture(pinch)
+            .overlay(alignment: .bottomTrailing) { cameraButtons }
+            .overlay(alignment: .bottomLeading) { placeMenu }
+            .overlay(alignment: .bottom) { playButton }
+            .preferredColorScheme(.dark)
+            #if DEBUG
+            .task {
+                // Options de lancement : « -autoplay YES », « -skip 600 » (secondes), « -zoomout 2 »,
+                // « -blend 0.5 » (transition figée), « -flat YES » (carte à plat).
+                let options = UserDefaults.standard
+                controller.zoomOut = options.double(forKey: "zoomout")
+                controller.skip(options.double(forKey: "skip"))
+                if options.bool(forKey: "flat") { controller.toggle3D() }
+                if options.object(forKey: "blend") != nil { controller.freeze(blend: options.double(forKey: "blend")) }
+                if options.bool(forKey: "autoplay") { controller.play() }
+            }
+            #endif
     }
 
+    /// Pendant le suivi, pincer change seulement la distance : la caméra reste derrière la voiture.
     private var pinch: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                guard controller.isFollowing else { return }
                 let start = zoomAtPinchStart ?? controller.zoomOut
                 zoomAtPinchStart = start
-                controller.zoomOut = min(max(start - log2(Double(value.magnification)), 0), DriveController.maxZoomOut)
+                controller.zoomOut = start - log2(Double(value.magnification))
             }
             .onEnded { _ in zoomAtPinchStart = nil }
     }
 
-    private func isDay(at date: Date) -> Bool {
-        #if DEBUG
-        if let moment = UserDefaults.standard.string(forKey: "moment") { return moment == "day" }
-        #endif
-        return Daylight.isDay(at: controller.start.car.coordinate, date: date)
-    }
-}
-
-private struct TurnCard: View {
-    let info: DriveInfo
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: info.nextTurn.symbol)
-                .font(.system(size: 28, weight: .semibold))
-                .frame(width: 36)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(info.distanceText)
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                Text(info.nextTurn == .arrival ? "Arrivée" : info.nextStreet)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private var cameraButtons: some View {
+        VStack(spacing: 10) {
+            if !controller.isFollowing {
+                Button(action: controller.recenter) { Image(systemName: "location.fill").modifier(RoundControl()) }
+                    .accessibilityLabel("Recentrer sur la voiture")
             }
-            Spacer(minLength: 0)
+            Button(action: controller.toggle3D) { Text(controller.is3D ? "2D" : "3D").modifier(RoundControl()) }
+                .accessibilityLabel(controller.is3D ? "Passer en 2D" : "Passer en 3D")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
+        .padding(.trailing, 16)
+        .padding(.bottom, 34)
     }
-}
 
-private struct DriveBar: View {
-    let controller: DriveController
-
-    var body: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(controller.info.street)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text("Encore \(Double(controller.info.hundredsOfMetersLeft) / 10, format: .number.precision(.fractionLength(1))) km")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+    private var placeMenu: some View {
+        Menu {
+            Picker("Lieu", selection: $route) {
+                ForEach(DemoRoute.allCases) { Text($0.title).tag($0) }
             }
-            Spacer(minLength: 0)
-            Button(action: controller.toggle) {
-                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .foregroundStyle(.white)
-                    .frame(width: 50, height: 50)
-                    .background(Color(uiColor: MapTheme.accent), in: Circle())
-            }
-            .accessibilityLabel(controller.isPlaying ? "Pause" : "Lecture")
+        } label: {
+            Image(systemName: "map.fill").modifier(RoundControl())
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .padding(.horizontal, 16)
+        .accessibilityLabel("Changer de lieu")
+        .padding(.leading, 16)
+        .padding(.bottom, 34)
+    }
+
+    private var playButton: some View {
+        Button(action: controller.toggle) {
+            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill").modifier(RoundControl())
+        }
+        .accessibilityLabel(controller.isPlaying ? "Pause" : "Lecture")
+        .padding(.bottom, 34)
     }
 }
 
-private extension DriveInfo {
-    var distanceText: String {
-        metersToTurn < 1000
-            ? "\(metersToTurn) m"
-            : "\((Double(metersToTurn) / 1000).formatted(.number.precision(.fractionLength(1)))) km"
-    }
-}
-
-private extension RouteStep.Turn {
-    var symbol: String {
-        switch self {
-        case .left: "arrow.turn.up.left"
-        case .right: "arrow.turn.up.right"
-        case .slightLeft: "arrow.up.left"
-        case .slightRight: "arrow.up.right"
-        case .roundabout: "arrow.counterclockwise"
-        case .straight: "arrow.up"
-        case .arrival: "mappin"
-        }
+private struct RoundControl: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 17, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: 48, height: 48)
+            .background(Color(uiColor: MapTheme.ground).opacity(0.88), in: Circle())
+            .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 1))
     }
 }
