@@ -9,7 +9,7 @@ final class MapScene {
         static let car = "car", carLayer = "car-layer", carGhost = "car-ghost", carModel = "car-model"
         static let position = "position", puckLayer = "puck", glowLayer = "car-glow", streetLayer = "current-street"
         static let arrows = "arrows", turns = "turns"
-        static let buildings = "buildings", sideStreets = "side-streets"
+        static let buildings = "buildings", sideStreets = "side-streets", trees = "city-trees"
         static let detailedRoads = "detailed-roads"
         static let trail = "trail", underCar = "under-car"
     }
@@ -33,6 +33,7 @@ final class MapScene {
     private static let clearance = 0.4
 
     private let map: MapboxMap
+    private var city: CityScene?
     private let path: RoutePath
     private let arrows: [TurnArrow]
     private let padding: UIEdgeInsets
@@ -66,6 +67,7 @@ final class MapScene {
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
+        attempt { city = try CityScene(map: map, plane: path.plane) }
     }
 
     var currentView: CameraRig.View {
@@ -234,6 +236,7 @@ final class MapScene {
         drawnBlend = rig.blend
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-vertical-scale", value: rig.buildingRise)
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-opacity", value: rig.buildingOpacity)
+        try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity)
         try map.setLayerProperty(for: ID.carLayer, property: "model-opacity", value: rig.carPresence)
         try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.hiddenCarOpacity * rig.carPresence)
         try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: 1 - rig.carPresence)
@@ -253,6 +256,11 @@ final class MapScene {
             Exp(.lt) { Exp(.distanceFromCenter); 0.9 }
             Exp(.not) { Exp(.inExpression) { short.isEmpty ? "?" : short; Exp(.get) { "name" } } }
         }
+    }
+
+    /// La carte vient de recevoir un morceau de rue ou de ville.
+    func streetsDidLoad() {
+        city?.dataDidLoad()
     }
 
     // MARK: Hauteur des routes

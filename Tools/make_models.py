@@ -1,76 +1,45 @@
-"""Fabrique les arbres de l'app (modèles originaux). Les voitures : voir make_cars.py.
+"""Fabrique les arbres et les objets de toit (modèles originaux). Les voitures : voir make_cars.py.
 
-Blender --background --factory-startup --python Tools/make_models.py -- App/Resources [aperçu.png]
+Blender --background --factory-startup --python Tools/make_models.py -- App/Resources
 """
 import bpy, sys
-from mathutils import Vector
+from mathutils import Vector, noise
 
-args = sys.argv[sys.argv.index("--") + 1:]
-out = args[0]
-preview = args[1] if len(args) > 1 else None
+out = sys.argv[sys.argv.index("--") + 1]
 
 
-def material(name, rgb, rough=0.6, metal=0.0, glow=0.0):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    n = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    n.inputs["Base Color"].default_value = (*rgb, 1)
-    n.inputs["Roughness"].default_value = rough
-    n.inputs["Metallic"].default_value = metal
-    if glow:
-        n.inputs["Emission Color"].default_value = (*rgb, 1)
-        n.inputs["Emission Strength"].default_value = glow
+def lin(h): return tuple(((c/255)/12.92 if c/255<=.04045 else ((c/255+.055)/1.055)**2.4) for c in (h>>16&255,h>>8&255,h&255))
+def mat(n,h,rough=.95,glow=0):
+    m=bpy.data.materials.get(n)
+    if m: return m
+    m=bpy.data.materials.new(n); m.use_nodes=True; b=next(x for x in m.node_tree.nodes if x.type=='BSDF_PRINCIPLED')
+    b.inputs['Base Color'].default_value=(*lin(h),1); b.inputs['Roughness'].default_value=rough
+    if glow: b.inputs['Emission Color'].default_value=(*lin(h),1); b.inputs['Emission Strength'].default_value=glow
     return m
-
-
-def join(parts, name):
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in parts: o.select_set(True)
-    bpy.context.view_layer.objects.active = parts[0]
-    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-    bpy.ops.object.join()
-    parts[0].name = name
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    return parts[0]
-
-
-def make_tree(name, blobs, trunk_height):
-    """Arbre stylisé : quelques boules douces sur un tronc court."""
-    leaf = bpy.data.materials.get("Leaf") or material("Leaf", (0.012, 0.16, 0.165), 0.95)
-    bark = bpy.data.materials.get("Bark") or material("Bark", (0.36, 0.17, 0.10), 0.95)
-    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=.28, depth=trunk_height, location=(0, 0, trunk_height / 2))
-    trunk = bpy.context.object; trunk.data.materials.append(bark)
-    parts = [trunk]
-    for x, y, z, r, tall in blobs:
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=10, radius=r, location=(x, y, z))
-        o = bpy.context.object; o.scale.z = tall; o.data.materials.append(leaf)
-        for p in o.data.polygons: p.use_smooth = True
-        parts.append(o)
-    return join(parts, name)
-
-
-def export(o, path):
-    bpy.ops.object.select_all(action="DESELECT")
-    o.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_texcoords=False)
-
-
-bpy.ops.object.select_all(action="SELECT"); bpy.ops.object.delete()
-trees = [make_tree("TreeRound", [(0, 0, 4.6, 2.9, 1.0)], 2.4),
-         make_tree("TreeTall", [(0, 0, 5.4, 2.4, 1.45)], 2.4),
-         make_tree("TreeDouble", [(-.7, 0, 4.2, 2.5, .95), (1.3, .5, 5.7, 2.0, .95)], 2.4)]
-for t, n in zip(trees, ("tree-round", "tree-tall", "tree-double")): export(t, f"{out}/{n}.glb")
-print("FACES", [len(t.data.polygons) for t in trees])
-
-if preview:
-    for i, t in enumerate(trees): t.location = (-9 + i * 9, 0, 0)
-    s = bpy.context.scene
-    s.render.engine = "CYCLES"; s.cycles.samples = 24; s.cycles.use_denoising = True
-    s.render.resolution_x, s.render.resolution_y = 1100, 700
-    world = bpy.data.worlds.new("w"); s.world = world; world.use_nodes = True
-    next(n for n in world.node_tree.nodes if n.type == "BACKGROUND").inputs[0].default_value = (.25, .30, .45, 1)
-    bpy.ops.mesh.primitive_plane_add(size=80); bpy.context.object.data.materials.append(material("g", (.12, .18, .4)))
-    bpy.ops.object.light_add(type="SUN", rotation=(.7, .3, .4)); bpy.context.object.data.energy = 2.5
-    bpy.ops.object.camera_add(location=(-3, 34, 14)); cam = bpy.context.object
-    cam.rotation_euler = (Vector((0, 0, 3.5)) - cam.location).to_track_quat("-Z", "Y").to_euler(); cam.data.lens = 50; s.camera = cam
-    s.render.filepath = preview; bpy.ops.render.render(write_still=True)
+def done(o,m,flat=True):
+    o.data.materials.clear(); o.data.materials.append(m)
+    for p in o.data.polygons: p.use_smooth=not flat
+    return o
+def blob(x,y,z,r,sz,m,seed,sub=2):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=sub,radius=r,location=(0,0,0)); o=bpy.context.object
+    for v in o.data.vertices: v.co*=1+.16*noise.noise(v.co*1.1/r*1.3+Vector((seed*7.3,0,0)))
+    o.scale=(1,1,sz); o.location=(x,y,z); return done(o,m)
+def cyl(x,y,z,r,h,m,n=8,r2=None):
+    bpy.ops.mesh.primitive_cone_add(vertices=n,radius1=r,radius2=r if r2 is None else r2,depth=h,location=(x,y,z+h/2)); return done(bpy.context.object,m)
+def box(x,y,z,a,b,h,m):
+    bpy.ops.mesh.primitive_cube_add(size=1,location=(x,y,z+h/2)); o=bpy.context.object; o.scale=(a,b,h); return done(o,m)
+def save(name,parts):
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in parts:o.select_set(True)
+    bpy.context.view_layer.objects.active=parts[0]; bpy.ops.object.transform_apply(location=True,rotation=True,scale=True); bpy.ops.object.join()
+    o=parts[0]; bpy.ops.export_scene.gltf(filepath=f'{out}/{name}.glb',export_format='GLB',use_selection=True,export_yup=True,export_texcoords=False); print(name,len(o.data.polygons)); bpy.ops.object.delete()
+bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
+leaf=mat('Leaf',0x2F8F88); top=mat('LeafTop',0x5DB8A0); dark=mat('LeafDark',0x1F6E74); bark=mat('Bark',0x9A6A4C); pink=mat('Bloom',0xC58BB4); pinkt=mat('BloomTop',0xE3B3CF)
+def leafy(a,b,c): return [cyl(0,0,0,.3,2.6,bark,6,.2),blob(0,0,4.5,2.7,.9,b,1),blob(-1.5,.5,3.8,1.7,.85,a,2),blob(1.4,-.6,4.0,1.8,.85,a,3),blob(.4,.4,6.0,1.7,.85,c,4)]
+save('tree-leafy',leafy(dark,leaf,top)); save('tree-blossom',leafy(pink,pink,pinkt))
+save('tree-pine',[cyl(0,0,0,.25,1.4,bark,6)]+[cyl(0,0,1.1+i*1.7,2.3-i*.5,2.7,[dark,leaf,leaf,top][i],8,0) for i in range(4)])
+save('tree-poplar',[cyl(0,0,0,.25,1.8,bark,6),blob(0,0,5.2,1.5,2.4,leaf,5),blob(.2,.1,7.4,.95,1.8,top,6)])
+u=mat('Unit',0x9AA6C8); ud=mat('UnitDark',0x55618C); wood=mat('Wood',0xA88A78); grass=mat('Grass',0x2F8F88)
+save('roof-unit',[box(0,0,0,3.2,2.2,1.5,u),cyl(-.7,0,1.5,.65,.25,ud,10),cyl(.8,0,1.5,.65,.25,ud,10),box(3.4,1.2,0,1.6,1.6,1.0,ud)])
+save('roof-garden',[box(0,0,0,7,5,.35,wood),box(-1.7,.9,.35,2.8,2.4,.3,grass),box(1.9,-1,.35,2.4,2.2,.3,grass),blob(-1.9,1,1.7,1.2,.95,leaf,1,1),blob(-.9,.6,1.3,.8,.95,top,2,1),blob(2.1,-1,1.5,1.0,.95,dark,3,1),blob(1.3,-.6,1.1,.6,.95,top,4,1)])
+save('roof-tank',[cyl(a,b,0,.1,2.2,ud,5) for a in(-.9,.9) for b in(-.9,.9)]+[cyl(0,0,2.2,1.4,2.6,wood,12),cyl(0,0,4.8,1.6,1.1,ud,12,0)])

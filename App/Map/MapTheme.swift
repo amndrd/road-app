@@ -17,6 +17,12 @@ enum MapTheme {
 
     /// Teintes mates des immeubles : violet, bleu ardoise, bleu-vert, mauve.
     static let buildings = [0x6A6A9C, 0x5F7898, 0x56778A, 0x6C6690].map { UIColor(hex: $0) }
+    /// Toits un peu plus clairs que les murs, dans le même ordre.
+    static let roofs = [0x8785BE, 0x7C97BB, 0x7199AC, 0x8D86B6].map { UIColor(hex: $0) }
+    static let window = UIColor(hex: 0x3B477A)
+    static let door = UIColor(hex: 0xFFD59A)
+    static let landmark = UIColor(hex: 0x7579AE)
+    static let landmarkRoof = UIColor(hex: 0x929CCB)
 
     static func style(detailedRoads: Bool) -> MapStyle {
         .standard(
@@ -39,8 +45,8 @@ enum MapTheme {
             colorTrunks: color(0x7088C4),
             colorWater: color(0x1B4F86),
             show3dBuildings: false,
-            show3dLandmarks: false,
-            show3dTrees: false, // Remplacés par nos arbres ronds.
+            show3dLandmarks: false, // Ajoutés par `CityScene`, dans nos couleurs.
+            show3dTrees: false, // Remplacés par nos arbres.
             showAdminBoundaries: false,
             showHdRoads: detailedRoads,
             showLandmarkIconLabels: false,

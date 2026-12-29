@@ -48,6 +48,9 @@ struct DriveMapView: View {
                                                  logo: .init(margins: CGPoint(x: 16, y: 6)),
                                                  attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
                 .onMapIdle { _ in scene?.mapDidLoad() }
+                .onSourceDataLoaded { event in
+                    if event.sourceId == "streets", event.type == .tile { scene?.streetsDidLoad() }
+                }
                 .onStyleLoaded { _ in
                     guard let map = proxy.map else { return }
                     let scene = MapScene(map: map, controller: controller, size: geometry.size)
@@ -107,8 +110,9 @@ struct DriveMapView: View {
                 Exp(.eq) { Exp(.get) { "underground" }; "false" }
             })
             .fillExtrusionColor(Self.buildingColor)
-            .fillExtrusionHeight(Exp(.get) { "height" })
-            .fillExtrusionBase(Exp(.get) { "min_height" })
+            // Sans hauteur, le volume disparaît : `CityScene` a mis un vrai bâtiment à sa place.
+            .fillExtrusionHeight(Self.unlessHidden("height"))
+            .fillExtrusionBase(Self.unlessHidden("min_height"))
             .fillExtrusionVerticalGradient(true)
             .fillExtrusionEdgeRadius(0.3)
             .fillExtrusionAmbientOcclusionIntensity(0.35)
@@ -145,32 +149,32 @@ struct DriveMapView: View {
         Exp(.get) { "to" }
     }
 
-    /// Mêmes emplacements que les arbres de Mapbox, avec nos boules vert canard.
+    private static func unlessHidden(_ property: String) -> Exp {
+        let value = Exp(.number) { Exp(.get) { property }; 0 }
+        return Exp(.step) {
+            Exp(.zoom)
+            value
+            CityScene.minimumZoom
+            Exp(.switchCase) { Exp(.boolean) { Exp(.featureState) { "hidden" }; false }; 0; value }
+        }
+    }
+
+    /// Mêmes emplacements que les arbres de Mapbox, avec nos propres formes.
     @MapContentBuilder private var trees: some MapContent {
         VectorSource(id: "trees").url("mapbox://mapbox.mapbox-models-v1")
-        ForEvery(Self.treeModels, id: \.self) { name in
+        ForEvery(["tree-leafy", "tree-poplar", "tree-pine", "tree-blossom"], id: \.self) { name in
             if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
                 Model(id: name, uri: url)
             }
         }
-        ModelLayer(id: "round-trees", source: "trees")
+        ModelLayer(id: ID.trees, source: "trees")
             .sourceLayer("tree")
             .minZoom(15)
-            .modelId(Exp(.match) {
-                Exp(.mod) { Exp(.toNumber) { Exp(.id) }; 3 }
-                0
-                Self.treeModels[0]
-                1
-                Self.treeModels[1]
-                Self.treeModels[2]
-            })
-            .modelRotation(x: 0, y: 0, z: 0)
+            .modelId("tree-leafy") // Formes, tailles et orientations variées par `CityScene`.
             .modelOpacity(Exp(.interpolate) { Exp(.linear); Exp(.zoom); 15; 0; 16; 1 })
             .modelCastShadows(true)
             .slot(.middle)
     }
-
-    private static let treeModels = ["tree-round", "tree-tall", "tree-double"]
 
     /// Une teinte par immeuble, toujours la même pour un immeuble donné.
     private static var buildingColor: Exp {
