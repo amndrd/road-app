@@ -52,16 +52,16 @@ final class MapScene {
 
     // MARK: Éléments
 
-    static func model(for car: CarPose, tilt: Double = 0) -> [String: Any]? {
+    static func model(for car: CarPose) -> [String: Any]? {
         guard let carURL else { return nil }
         // L'avant du modèle pointe à l'opposé du nord, d'où les 180°.
         return ["uri": carURL.absoluteString,
                 "position": [car.coordinate.longitude, car.coordinate.latitude],
-                "orientation": [0, tilt, car.bearing + 180]]
+                "orientation": [0, 0, car.bearing + 180]]
     }
 
     private func drawCar(_ frame: DriveEngine.Frame) throws {
-        if let model = Self.model(for: frame.car, tilt: sideTilt(of: frame.car)) {
+        if let model = Self.model(for: frame.car) {
             try map.setSourceProperty(for: ID.car, property: "models", value: [ID.carModel: model])
         }
         let street = path.step(at: frame.distance)?.street ?? ""
@@ -118,8 +118,9 @@ final class MapScene {
 
     /// Rues proches de la voiture, sauf celle où l'on roule, déjà nommée sous la voiture.
     static func sideStreets(except street: String) -> Exp {
-        // La carte abrège les noms anglais : « Seneca St » pour « Seneca Street ».
-        let short = street.replacingOccurrences(of: " Street", with: " St").replacingOccurrences(of: " Avenue", with: " Ave")
+        // La carte abrège les noms : « Seneca St », « Rte des Crêtes ».
+        let short = [(" Street", " St"), (" Avenue", " Ave"), ("Route ", "Rte ")]
+            .reduce(street) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
         return Exp(.all) {
             Exp(.has) { "name" }
             Exp(.match) { Exp(.get) { "class" }; ["primary", "secondary", "tertiary", "street"]; true; false }
@@ -136,16 +137,6 @@ final class MapScene {
             attempt { try map.addImage(make(), id: name) }
         }
         return name
-    }
-
-    /// Pente du terrain entre la gauche et la droite de la voiture, en degrés.
-    /// Mapbox incline le modèle selon le relief brut, alors qu'une vraie route est à plat en largeur.
-    private func sideTilt(of car: CarPose) -> Double {
-        let plane = LocalPlane(origin: car.coordinate)
-        let right = PlanePoint.direction(bearing: car.bearing + 90) * 3
-        guard let high = map.elevation(at: plane.coordinate(right * -1)),
-              let low = map.elevation(at: plane.coordinate(right)) else { return 0 }
-        return atan2(high - low, 6) * 180 / .pi
     }
 
     private func attempt(_ work: () throws -> Void) {

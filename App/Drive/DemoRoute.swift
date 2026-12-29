@@ -22,7 +22,6 @@ enum DemoRoute: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Le relief déforme le bord des routes : on ne le garde que là où le paysage le justifie.
     var showsTerrain: Bool { self == .mountain }
 
     /// Lieu de départ ; lancer avec « -route paris » pour en choisir un autre.

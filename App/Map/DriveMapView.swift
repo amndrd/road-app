@@ -17,7 +17,18 @@ struct DriveMapView: View {
                                              pitch: CameraRig.drivePitch)) {
                     if controller.route.showsTerrain {
                         Self.relief
-                        Terrain(sourceId: "relief").exaggeration(1)
+                        // Le relief de Mapbox monte par paliers : de près, il découpe les routes en dents de scie.
+                        // On le garde pour les vues d'ensemble, et on dessine ses ombres au sol pour la conduite.
+                        Terrain(sourceId: "relief").exaggeration(Exp(.interpolate) {
+                            Exp(.linear); Exp(.zoom); 12; 1; 13.7; 0
+                        })
+                        HillshadeLayer(id: "relief-shading", source: "relief")
+                            .hillshadeExaggeration(0.9)
+                            .hillshadeShadowColor(UIColor(hex: 0x04161F))
+                            .hillshadeHighlightColor(UIColor(hex: 0x2F9A94))
+                            .hillshadeAccentColor(UIColor(hex: 0x0A3A44))
+                            .hillshadeEmissiveStrength(0.6)
+                            .slot(.bottom)
                     }
                     lights
                     buildings
