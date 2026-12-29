@@ -12,7 +12,6 @@ enum MapTheme {
     static let turnBubbleText = UIColor(hex: 0x12304A)
     static let puck = UIColor(hex: 0x1D46C1)
     static let parkText = UIColor(hex: 0xA9C39A)
-    static let bridgeEdge = UIColor(hex: 0x131C3F)
     static let ground = UIColor(hex: 0x222C47)
     static let fog = UIColor(hex: 0x2C3560)
 
@@ -58,6 +57,13 @@ extension UIColor {
                   green: CGFloat(hex >> 8 & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255,
                   alpha: 1)
+    }
+
+    /// 0xRRVVBB, dans l'espace sRGB.
+    var hex: Int {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return [r, g, b].reduce(0) { $0 << 8 | Int((min(max($1, 0), 1) * 255).rounded()) }
     }
 
     func mixed(with other: UIColor, _ t: Double) -> UIColor {
