@@ -1,0 +1,7 @@
+.DS_Store
+*.xcodeproj
+build/
+DerivedData/
+xcuserdata/
+# Clé Mapbox : ne jamais versionner
+Config/Secrets.xcconfig
