@@ -12,7 +12,7 @@ final class MapScene {
         static let buildings = "buildings", sideStreets = "side-streets"
     }
 
-    static let carURL = Bundle.main.url(forResource: "car-white", withExtension: "glb")
+    static let carURL = Bundle.main.url(forResource: "car", withExtension: "glb")
 
     private let map: MapboxMap
     private let path: RoutePath
