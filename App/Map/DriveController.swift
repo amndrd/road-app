@@ -9,6 +9,8 @@ final class DriveController {
     private(set) var isPlaying = false
     private(set) var isFollowing = true
     private(set) var is3D = true
+    /// Vrai si le bouton de recentrage a une utilité.
+    private(set) var canRecenter = false
 
     let route: DemoRoute
     let path: RoutePath
@@ -18,7 +20,9 @@ final class DriveController {
     @ObservationIgnored var style: CarStyle { didSet { refresh() } }
 
     @ObservationIgnored weak var scene: MapScene? { didSet { refresh() } }
+    @ObservationIgnored weak var touches: MapTouches.TouchView?
     @ObservationIgnored private(set) var rig = CameraRig()
+    @ObservationIgnored private var gesture = MapGesture()
     @ObservationIgnored private let drive: SimulatedDrive
     @ObservationIgnored private var engine: DriveEngine
     @ObservationIgnored private var link: CADisplayLink?
@@ -44,6 +48,8 @@ final class DriveController {
         guard !isPlaying else { return }
         if engine.isFinished { engine = DriveEngine(drive: drive) }
         isPlaying = true
+        // On repart avec la voiture, même après avoir exploré la carte.
+        if !isFollowing { recenter() }
         UIApplication.shared.isIdleTimerDisabled = true
         startLink()
     }
@@ -69,16 +75,45 @@ final class DriveController {
     }
 
     /// L'utilisateur prend la main sur la carte : la caméra ne suit plus la voiture.
-    func releaseCamera() {
+    private func releaseCamera() {
         guard isFollowing else { return }
         isFollowing = false
         rig.isFollowing = false
+        updateRecenter()
+    }
+
+    func fingersDown(_ fingers: [MapGesture.Finger], tapCount: Int) {
+        gesture.touch(fingers, tapCount: tapCount)
+        startLink()
+    }
+
+    func fingersUp(_ fingers: [MapGesture.Finger], cancelled: Bool) {
+        gesture.lift(fingers, cancelled: cancelled)
+        startLink()
+    }
+
+    /// En roulant, deux doigts règlent la vue sans quitter la voiture. Sinon, la carte se déplace librement.
+    private func apply(_ step: MapGesture.Step) {
+        if isFollowing, isPlaying, step.kind != .drag {
+            rig.adjust(by: step)
+            updateRecenter()
+        } else {
+            releaseCamera()
+            scene?.move(by: step, canTilt: is3D)
+        }
+    }
+
+    private func updateRecenter() {
+        let value = !isFollowing || rig.isTurned
+        if canRecenter != value { canRecenter = value }
     }
 
     func recenter() {
         guard let view = scene?.currentView else { return }
-        rig.recenter(from: view)
+        gesture.stop()
+        rig.recenter(from: view, to: engine.frame.car.coordinate)
         isFollowing = true
+        updateRecenter()
         startLink()
     }
 
@@ -90,7 +125,10 @@ final class DriveController {
         }
     }
 
-    func refresh() { scene?.draw(engine.frame, rig: rig, style: style) }
+    func refresh() {
+        scene?.draw(engine.frame, rig: rig, style: style)
+        if isFollowing { scene?.follow(engine.frame, rig: rig) }
+    }
 
     // MARK: Animation
 
@@ -108,10 +146,15 @@ final class DriveController {
         let dt = min(link.targetTimestamp - (lastTimestamp ?? link.timestamp), 0.1)
         lastTimestamp = link.targetTimestamp
         if isPlaying { engine.advance(by: dt) }
-        if !isRigFrozen { rig.advance(by: dt) }
+        // Après une image en retard, la caméra reprend où elle en était au lieu de sauter.
+        let cameraStep = min(dt, 1.0 / 30)
+        if let step = gesture.advance(to: touches?.fingers ?? [], by: cameraStep) { apply(step) }
+        // Carte libre : elle s'incline ou s'aplatit sur place.
+        if !isFollowing, rig.isMoving { scene?.lean(towards: is3D ? CameraRig.drivePitch : 0, by: cameraStep) }
+        if !isRigFrozen { rig.advance(by: cameraStep) }
         refresh()
         if engine.isFinished { pause() }
-        if !isPlaying && !rig.isMoving {
+        if !isPlaying && !rig.isMoving && !gesture.isActive {
             link.invalidate()
             self.link = nil
         }

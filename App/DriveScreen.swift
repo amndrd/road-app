@@ -7,17 +7,9 @@ struct DriveScreen: View {
 
     @State private var isGarageOpen = false
 
-    @State private var zoomAtPinchStart: Double?
-
     var body: some View {
         DriveMapView(controller: controller)
-            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in
-                if zoomAtPinchStart == nil { controller.releaseCamera() }
-            })
-            .simultaneousGesture(RotateGesture(minimumAngleDelta: .degrees(12)).onChanged { _ in
-                controller.releaseCamera()
-            })
-            .simultaneousGesture(pinch)
+            .overlay { MapTouches(controller: controller).ignoresSafeArea() }
             .overlay(alignment: .bottomTrailing) { cameraButtons }
             .overlay(alignment: .bottomLeading) { leadingButtons }
             .overlay(alignment: .bottom) { playButton }
@@ -39,27 +31,17 @@ struct DriveScreen: View {
             #endif
     }
 
-    /// Pendant le suivi, pincer change seulement la distance : la caméra reste derrière la voiture.
-    private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                guard controller.isFollowing else { return }
-                let start = zoomAtPinchStart ?? controller.zoomOut
-                zoomAtPinchStart = start
-                controller.zoomOut = start - log2(Double(value.magnification))
-            }
-            .onEnded { _ in zoomAtPinchStart = nil }
-    }
-
     private var cameraButtons: some View {
         VStack(spacing: 10) {
-            if !controller.isFollowing {
+            if controller.canRecenter {
                 Button(action: controller.recenter) { Image(systemName: "location.fill").modifier(RoundControl()) }
                     .accessibilityLabel("Recentrer sur la voiture")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             Button(action: controller.toggle3D) { Text(controller.is3D ? "2D" : "3D").modifier(RoundControl()) }
                 .accessibilityLabel(controller.is3D ? "Passer en 2D" : "Passer en 3D")
         }
+        .animation(.snappy(duration: 0.25), value: controller.canRecenter)
         .padding(.trailing, 16)
         .padding(.bottom, 34)
     }

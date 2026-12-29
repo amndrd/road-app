@@ -109,7 +109,7 @@ final class DriveTests: XCTestCase {
         let away = CameraRig.View(center: .init(latitude: 47.7, longitude: -122.4), zoom: 14, bearing: 350, pitch: 20)
         var rig = CameraRig()
         rig.isFollowing = false
-        rig.recenter(from: away)
+        rig.recenter(from: away, to: car)
         XCTAssertEqual(rig.view(behind: car, bearing: 10), away)
         while rig.isMoving { rig.advance(by: 1.0 / 60) }
         XCTAssertEqual(rig.view(behind: car, bearing: 10).center.latitude, car.latitude)

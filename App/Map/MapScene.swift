@@ -36,6 +36,7 @@ final class MapScene {
     private let path: RoutePath
     private let arrows: [TurnArrow]
     private let padding: UIEdgeInsets
+    private let height: Double
     private var drawnBlend: Double?
     private var drawnArrows: Int?
     private var drawnTurns: Int?
@@ -47,8 +48,13 @@ final class MapScene {
     private var drawnDistance: Double?
     private var drawnProfile: [Double] = []
     private var lastHeightQuery = Date.distantPast
+    private var lastHeightDistance = -Double.infinity
     private var nudge = 0.0
-    private var redraw: (() -> Void)?
+    private var last: (frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle)?
+    /// Ce qui est déjà à l'écran : on ne redessine que ce qui change.
+    private var drawnCar: Look?
+    private var drawnRoute: Look?
+    private var heightsVersion = 0
     private var settling: Task<Void, Never>?
     private var registeredImages: Set<String> = []
 
@@ -56,6 +62,7 @@ final class MapScene {
         self.map = map
         path = controller.path
         arrows = controller.arrows
+        height = size.height
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
@@ -67,17 +74,62 @@ final class MapScene {
     }
 
     func draw(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) {
-        redraw = { [weak self] in self?.draw(frame, rig: rig, style: style) }
-        readHeights(around: frame.distance)
+        last = (frame, rig, style)
+        if abs(frame.distance - lastHeightDistance) > 25 { readHeights(around: frame.distance) }
+        var look = Look(distance: frame.distance, bearing: frame.car.bearing, presence: rig.carPresence, style: style,
+                        nudge: nudge, heights: heightsVersion, zoom: 0)
         attempt {
-            try drawCar(frame, rig: rig, style: style)
-            try drawRoute(frame, rig: rig, style: style)
+            if drawnCar != look {
+                drawnCar = look
+                try drawCar(frame, rig: rig, style: style)
+            }
+            look.zoom = (Double(map.cameraState.zoom) * 50).rounded()
+            look.nudge = 0
+            if drawnRoute != look {
+                drawnRoute = look
+                try drawRoute(frame, rig: rig, style: style)
+            }
             if drawnBlend != rig.blend { try drawBlend(rig) }
         }
-        guard rig.isFollowing else { return }
+    }
+
+    private struct Look: Equatable {
+        var distance: Double, bearing: Double, presence: Double
+        var style: CarStyle
+        var nudge: Double
+        var heights: Int
+        var zoom: Double
+    }
+
+    // MARK: Caméra
+
+    func follow(_ frame: DriveEngine.Frame, rig: CameraRig) {
         let view = rig.view(behind: frame.car.coordinate, bearing: frame.cameraBearing)
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
+    }
+
+    /// Déplace la carte librement, le point touché restant sous le doigt.
+    func move(by step: MapGesture.Step, canTilt: Bool) {
+        let state = map.cameraState
+        if step.kind == .tilt {
+            guard canTilt else { return }
+            map.setCamera(to: CameraOptions(pitch: min(max(state.pitch + step.tilt, 0), CameraRig.maximumPitch)))
+            return
+        }
+        // Près de l'horizon, un centimètre à l'écran vaut des kilomètres : on agit comme si le doigt était plus bas.
+        let lowest = height * 0.45 * min(state.pitch / CameraRig.drivePitch, 1)
+        let shift = max(lowest - min(step.from.y, step.to.y), 0)
+        let from = CGPoint(x: step.from.x, y: step.from.y + shift), to = CGPoint(x: step.to.x, y: step.to.y + shift)
+        if from != to { map.setCamera(to: map.dragCameraOptions(from: from, to: to)) }
+        guard step.zoom != 0 || step.rotation != 0 else { return }
+        map.setCamera(to: CameraOptions(anchor: to, zoom: min(max(state.zoom + step.zoom, 10), 20.5),
+                                        bearing: Angle.normalized(state.bearing - step.rotation)))
+    }
+
+    func lean(towards pitch: Double, by dt: TimeInterval) {
+        let now = Double(map.cameraState.pitch)
+        map.setCamera(to: CameraOptions(pitch: now + (pitch - now) * (1 - exp(-dt / 0.22))))
     }
 
     // MARK: Éléments
@@ -207,7 +259,8 @@ final class MapScene {
 
     /// À l'arrêt, plus aucune image ne relance la lecture : on la refait quand les routes sont chargées.
     func mapDidLoad() {
-        guard let drawnDistance else { return }
+        // Carte libre : on lit déjà tout ce qu'il faut autour de la voiture, inutile de ralentir les gestes.
+        guard let drawnDistance, last?.rig.isFollowing == true else { return }
         lastHeightQuery = .distantPast
         readHeights(around: drawnDistance)
     }
@@ -216,6 +269,7 @@ final class MapScene {
     private func readHeights(around distance: Double) {
         guard Date().timeIntervalSince(lastHeightQuery) > 1, map.sourceExists(withId: ID.detailedRoads) else { return }
         lastHeightQuery = Date()
+        lastHeightDistance = distance
         let options = SourceQueryOptions(sourceLayerIds: ["hd_road_polygon", "hd_road_elevation"], filter: ["all"])
         map.querySourceFeatures(for: ID.detailedRoads, options: options) { [weak self] result in
             guard let self, case .success(let found) = result, !found.isEmpty else { return }
@@ -230,6 +284,7 @@ final class MapScene {
                 }.value
                 guard let self else { return }
                 self.heights = heights
+                heightsVersion += 1
                 attempt { try self.drawHeights(around: distance) }
             }
         }
@@ -243,7 +298,7 @@ final class MapScene {
         let offset: [Any] = ["interpolate", ["linear"], ["line-progress"]] + stops
         try map.setLayerProperty(for: ID.routeLine, property: "line-z-offset", value: offset)
         drawnArrows = nil
-        redraw?()
+        redraw()
         // Mapbox place la voiture en douceur : à l'arrêt, il faut encore quelques images pour qu'elle arrive.
         settling?.cancel()
         settling = Task { [weak self] in
@@ -251,9 +306,15 @@ final class MapScene {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard let self, !Task.isCancelled else { return }
                 nudge = step.isMultiple(of: 2) ? 0 : 1e-3
-                redraw?()
+                redraw()
             }
         }
+    }
+
+    /// Redessine la voiture et la ligne telles qu'elles sont maintenant, sans jamais toucher à la caméra.
+    private func redraw() {
+        guard let last else { return }
+        draw(last.frame, rig: last.rig, style: last.style)
     }
 
     // MARK: Outils

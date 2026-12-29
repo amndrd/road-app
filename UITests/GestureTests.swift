@@ -23,6 +23,7 @@ final class GestureTests: XCTestCase {
 
     func testPinchingKeepsFollowingTheCar() {
         let app = launch()
+        app.buttons["Lecture"].tap()
         app.windows.firstMatch.pinch(withScale: 0.5, velocity: -1)
         XCTAssertFalse(app.buttons["Recentrer sur la voiture"].waitForExistence(timeout: 2))
     }

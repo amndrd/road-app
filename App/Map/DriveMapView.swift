@@ -39,11 +39,10 @@ struct DriveMapView: View {
                     car
                 }
                 .mapStyle(MapTheme.style(detailedRoads: true))
-                .gestureOptions(GestureOptions(pinchEnabled: !controller.isFollowing,
-                                               rotateEnabled: !controller.isFollowing,
-                                               doubleTapToZoomInEnabled: !controller.isFollowing,
-                                               doubleTouchToZoomOutEnabled: !controller.isFollowing,
-                                               quickZoomEnabled: !controller.isFollowing))
+                // `MapTouches` est seul à bouger la caméra : deux systèmes à la fois la feraient sauter.
+                .gestureOptions(GestureOptions(panEnabled: false, pinchEnabled: false, rotateEnabled: false,
+                                               pitchEnabled: false, doubleTapToZoomInEnabled: false,
+                                               doubleTouchToZoomOutEnabled: false, quickZoomEnabled: false))
                 .ornamentOptions(OrnamentOptions(scaleBar: .init(visibility: .hidden),
                                                  compass: .init(visibility: .hidden),
                                                  logo: .init(margins: CGPoint(x: 16, y: 6)),

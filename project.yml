@@ -57,5 +57,8 @@ schemes:
         RoadApp: all
         RoadAppTests: [test]
         RoadAppUITests: [test]
+    # La version optimisée, sinon la carte saccade sur l'iPhone.
+    run:
+      config: Release
     test:
       targets: [RoadAppTests, RoadAppUITests]
