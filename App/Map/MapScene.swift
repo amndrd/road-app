@@ -34,6 +34,7 @@ final class MapScene {
 
     private let map: MapboxMap
     private var city: CityScene?
+    private var ground: GroundScene?
     private let path: RoutePath
     private let arrows: [TurnArrow]
     private let padding: UIEdgeInsets
@@ -67,6 +68,7 @@ final class MapScene {
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
+        attempt { ground = try GroundScene(map: map, plane: path.plane) }
         attempt { city = try CityScene(map: map, plane: path.plane) }
     }
 
@@ -109,10 +111,14 @@ final class MapScene {
         let view = rig.view(behind: frame.car.coordinate, bearing: frame.cameraBearing)
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
+        ground?.update()
     }
 
     /// Déplace la carte librement, le point touché restant sous le doigt.
     func move(by step: MapGesture.Step, canTilt: Bool) {
+        defer {
+            ground?.update()
+        }
         let state = map.cameraState
         if step.kind == .tilt {
             guard canTilt else { return }
@@ -261,12 +267,14 @@ final class MapScene {
     /// La carte vient de recevoir un morceau de rue ou de ville.
     func streetsDidLoad() {
         city?.dataDidLoad()
+        ground?.dataDidLoad()
     }
 
     // MARK: Hauteur des routes
 
     /// À l'arrêt, plus aucune image ne relance la lecture : on la refait quand les routes sont chargées.
     func mapDidLoad() {
+        ground?.update()
         // Carte libre : on lit déjà tout ce qu'il faut autour de la voiture, inutile de ralentir les gestes.
         guard let drawnDistance, last?.rig.isFollowing == true else { return }
         lastHeightQuery = .distantPast

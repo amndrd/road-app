@@ -1,0 +1,241 @@
+@_spi(Experimental) import MapboxMaps // pour les modèles 3D du mobilier
+import UIKit
+
+/// Habille le sol : pavés autour des immeubles, places, allées et pelouses, puis buissons, bancs et fontaines dans les parcs.
+@MainActor
+final class GroundScene {
+    private static let furniture = "park-furniture"
+    private static let models = ["park-bush", "park-flowers", "park-bench", "park-fountain"]
+
+    private let map: MapboxMap
+    private let plane: LocalPlane
+    private var lastPlace: PlanePoint?
+    private var lastQuery = Date.distantPast
+    private var hasNewData = true
+    private var isBusy = false
+
+    init(map: MapboxMap, plane: LocalPlane) throws {
+        self.map = map
+        self.plane = plane
+        for layer in Self.grounds { try map.addLayer(with: layer, layerPosition: .below("building-footprints")) }
+        try map.addLayer(with: Self.hedges, layerPosition: .below(MapScene.ID.buildings))
+        for name in Self.models {
+            if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
+                try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
+            }
+        }
+        var source = GeoJSONSource(id: Self.furniture)
+        source.data = .featureCollection(FeatureCollection(features: []))
+        try map.addSource(source)
+        try map.addLayer(with: [
+            "id": Self.furniture, "type": "model", "source": Self.furniture, "minzoom": 15.5, "slot": "middle",
+            "layout": ["model-id": ["get", "model"]],
+            "paint": ["model-scale": [["get", "size"], ["get", "size"], ["get", "size"]],
+                      "model-rotation": [0, 0, ["get", "bearing"]] as [Any],
+                      "model-opacity": ["interpolate", ["linear"], ["zoom"], 15.5, 0, 16, 1] as [Any],
+                      "model-cast-shadows": true] as [String: Any]
+        ], layerPosition: .below(MapScene.ID.buildings))
+    }
+
+    // MARK: Sols
+
+    /// Largeur en mètres, quel que soit le zoom.
+    private static func meters(_ width: Double) -> [Any] {
+        ["interpolate", ["exponential", 2], ["zoom"], 14, width * 0.16, 20, width * 10.3]
+    }
+
+    private static func fill(_ id: String, _ source: String, _ filter: [Any], _ color: UIColor, opacity: Any = 1) -> [String: Any] {
+        ["id": id, "type": "fill", "source": "streets", "source-layer": source, "minzoom": 14, "slot": "bottom", "filter": filter,
+         "paint": ["fill-color": StyleColor(color).rawValue, "fill-emissive-strength": 0.6, "fill-opacity": opacity] as [String: Any]]
+    }
+
+    private static func line(_ id: String, _ source: String, _ filter: [Any], _ color: UIColor, width: Double, blur: Double = 0) -> [String: Any] {
+        ["id": id, "type": "line", "source": "streets", "source-layer": source, "minzoom": 14, "slot": "bottom", "filter": filter,
+         "layout": ["line-cap": "round", "line-join": "round"],
+         "paint": ["line-color": StyleColor(color).rawValue, "line-emissive-strength": 0.6, "line-width": meters(width),
+                   "line-blur": blur > 0 ? meters(blur) : 0,
+                   "line-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, 1]] as [String: Any]]
+    }
+
+    private static let grounds: [[String: Any]] = [
+        fill("ground-parking", "landuse", ["==", ["get", "class"], "parking"], MapTheme.paving),
+        // Le sol s'éclaircit en fondu près des immeubles : ni trait, ni bordure le long des routes.
+        line("ground-paving", "building", ["==", ["get", "underground"], "false"], MapTheme.paving, width: 76, blur: 30),
+        // L'eau repasse par-dessus les pavés : sinon les péniches auraient un halo gris.
+        fill("ground-water", "water", ["==", ["geometry-type"], "Polygon"], MapTheme.water),
+        fill("ground-bridge", "structure", ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "class"], "land"]], MapTheme.plaza),
+        fill("ground-lawn", "landuse", ["match", ["get", "class"], ["park", "grass", "cemetery"], true, false], MapTheme.lawn),
+        fill("ground-grass", "landuse", ["==", ["get", "class"], "grass"], MapTheme.grass),
+        fill("ground-wood", "landuse", ["==", ["get", "class"], "wood"], MapTheme.wood),
+        fill("ground-garden", "landuse", ["match", ["get", "type"], ["garden", "playground"], true, false], MapTheme.garden),
+        fill("ground-pitch", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitch),
+        line("ground-pitch-edge", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitchLine, width: 0.7),
+        fill("ground-plaza", "road", ["all", ["==", ["geometry-type"], "Polygon"], ["match", ["get", "class"], ["pedestrian", "path"], true, false],
+                                      ["!=", ["get", "type"], "platform"]], MapTheme.plaza),
+        line("ground-path", "road", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "structure"], "none"],
+                                     ["any", ["==", ["get", "class"], "pedestrian"],
+                                      ["match", ["get", "type"], ["footway", "path", "track", "steps"], true, false]],
+                                     ["!=", ["get", "type"], "platform"]], MapTheme.path, width: 3.2)
+    ]
+
+    private static let hedges: [String: Any] = [
+        "id": "park-hedges", "type": "fill-extrusion", "source": "streets", "source-layer": "structure", "minzoom": 15.5, "slot": "middle",
+        "filter": ["all", ["==", ["get", "class"], "hedge"], ["==", ["geometry-type"], "LineString"]],
+        "paint": ["fill-extrusion-color": StyleColor(MapTheme.hedge).rawValue, "fill-extrusion-height": 1.4,
+                  "fill-extrusion-line-width": 1.6] as [String: Any]
+    ]
+
+    // MARK: Mobilier
+
+    /// La carte vient de recevoir un morceau de rue ou de parc.
+    func dataDidLoad() { hasNewData = true }
+
+    func update() {
+        guard map.layerExists(withId: Self.furniture), !isBusy, Date().timeIntervalSince(lastQuery) > 3, map.cameraState.zoom > 15 else { return }
+        let place = plane.point(map.cameraState.center)
+        if !hasNewData, let lastPlace, (place - lastPlace).length < 250 { return }
+        hasNewData = false
+        isBusy = true
+        lastPlace = place
+        lastQuery = Date()
+        let plane = plane
+        Task { [weak self] in
+            let parks = await self?.read("landuse", ["==", ["get", "class"], "park"]) ?? []
+            let lines: [Any] = ["==", ["geometry-type"], "LineString"], walk: [Any] = ["match", ["get", "class"], ["path", "pedestrian"], true, false]
+            let paths = await self?.read("road", ["all", lines, walk], parts: 4) ?? []
+            let roads = await self?.read("road", ["all", lines, ["!", walk]], parts: 6) ?? []
+            let water = await self?.read("water", ["==", ["geometry-type"], "Polygon"]) ?? []
+            let items = await Task.detached(priority: .utility) {
+                ParkFurniture.place(parks: ParkFurniture.rings(parks, plane), paths: ParkFurniture.lines(paths, plane),
+                                    roads: ParkFurniture.lines(roads, plane), water: ParkFurniture.rings(water, plane), around: place)
+            }.value
+            self?.show(items)
+        }
+    }
+
+    /// Lit une couche en plusieurs petites parts espacées : d'un seul bloc, la lecture figerait une image.
+    private func read(_ layer: String, _ filter: [Any], parts: Int = 1) async -> [QueriedSourceFeature] {
+        var all: [QueriedSourceFeature] = []
+        for part in 0..<parts {
+            let share: [Any] = parts == 1 ? filter : ["all", filter, ["==", ["%", ["to-number", ["id"], 0], parts], part]]
+            all += await withCheckedContinuation { done in
+                map.querySourceFeatures(for: "streets", options: SourceQueryOptions(sourceLayerIds: [layer], filter: share)) {
+                    done.resume(returning: (try? $0.get()) ?? [])
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return all
+    }
+
+    private func show(_ items: [ParkFurniture]) {
+        isBusy = false
+        map.updateGeoJSONSource(withId: Self.furniture, geoJSON: .featureCollection(FeatureCollection(features: items.map {
+            var feature = Feature(geometry: .point(Point(plane.coordinate($0.point))))
+            feature.properties = ["model": .string($0.model), "bearing": .number($0.bearing), "size": .number($0.size)]
+            return feature
+        })))
+    }
+}
+
+/// Objet posé dans un parc. Les emplacements sont inventés, mais toujours les mêmes à un endroit donné.
+struct ParkFurniture {
+    var model: String
+    var point: PlanePoint
+    var bearing = 0.0
+    var size = 1.0
+
+    static func place(parks: [[[PlanePoint]]], paths: [[PlanePoint]], roads: [[PlanePoint]] = [],
+                      water: [[[PlanePoint]]] = [], around place: PlanePoint, radius: Double = 600) -> [ParkFurniture] {
+        func cell(_ p: PlanePoint, _ size: Double = 16) -> SIMD2<Int32> { .init(Int32((p.x / size).rounded(.down)), Int32((p.y / size).rounded(.down))) }
+        // Large marge autour des rues : la carte n'en donne que l'axe.
+        var busy = Set<SIMD2<Int32>>()
+        for road in roads {
+            for (a, b) in zip(road, road.dropFirst()) where (a - place).length < radius + 200 {
+                let length = (b - a).length
+                for d in stride(from: 0, through: length, by: 4) {
+                    let c = cell(a + (b - a) * (d / max(length, 0.1)), 7)
+                    for x in -2...2 { for y in -2...2 { busy.insert(c &+ .init(Int32(x), Int32(y))) } }
+                }
+            }
+        }
+        let basins = water.filter { 12...1500 ~= Outline.area($0[0]) }
+        func inPark(_ p: PlanePoint) -> Bool {
+            parks.contains { rings in Outline.contains(p, rings[0]) && !rings.dropFirst().contains { Outline.contains(p, $0) } }
+        }
+        func inside(_ p: PlanePoint) -> Bool {
+            !busy.contains(cell(p, 7)) && !basins.contains { Outline.contains(p, $0[0]) } && inPark(p)
+        }
+        // Chemins rangés par cases de 16 m, pour savoir vite si un point en est trop près.
+        var near: [SIMD2<Int32>: [PlanePoint]] = [:]
+        var spots: [(point: PlanePoint, along: PlanePoint)] = []
+        for path in paths {
+            for (a, b) in zip(path, path.dropFirst()) {
+                let length = (b - a).length
+                guard length > 0.5, (a - place).length < radius + 200 else { continue }
+                let along = (b - a) * (1 / length)
+                for d in stride(from: 0, through: length, by: 2) { let p = a + along * d; near[cell(p), default: []].append(p) }
+                if length > 12 { for d in stride(from: 6, to: length - 5, by: 24) { spots.append((a + along * d, along)) } }
+            }
+        }
+        func distanceToPath(_ p: PlanePoint) -> Double {
+            let c = cell(p); var best = 99.0
+            for x in -1...1 { for y in -1...1 { for q in near[c &+ .init(Int32(x), Int32(y))] ?? [] { best = min(best, (q - p).length) } } }
+            return best
+        }
+        var items: [ParkFurniture] = [], taken = Set<SIMD2<Int32>>()
+        // Bancs au bord des allées, tournés vers elles.
+        for spot in spots where (spot.point - place).length < radius {
+            let side = PlanePoint(x: spot.along.y, y: -spot.along.x), p = spot.point + side * 3.8
+            guard inside(p), distanceToPath(p) > 2.6, taken.insert(cell(p, 9)).inserted else { continue }
+            items.append(.init(model: "park-bench", point: p, bearing: side.bearing, size: 1.6))
+        }
+        // Une fontaine au milieu des vrais bassins.
+        for basin in basins {
+            let center = Outline.center(basin[0])
+            guard (center - place).length < radius, Outline.contains(center, basin[0]), inPark(center),
+                  // La carte coupe parfois un bassin en deux : une seule fontaine quand même.
+                  !items.contains(where: { $0.model == "park-fountain" && ($0.point - center).length < 30 }), taken.insert(cell(center, 9)).inserted else { continue }
+            items.append(.init(model: "park-fountain", point: center, size: min(max((Outline.area(basin[0]) / .pi).squareRoot() / 5, 0.6), 1.6)))
+        }
+        for rings in parks {
+            let xs = rings[0].map(\.x), ys = rings[0].map(\.y), area = Outline.area(rings[0])
+            guard area > 150, let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { continue }
+            let step = 11.0
+            var gx = max((x0 / step).rounded(.up), ((place.x - radius) / step).rounded())
+            while gx * step < min(x1, place.x + radius) {
+                var gy = max((y0 / step).rounded(.up), ((place.y - radius) / step).rounded())
+                while gy * step < min(y1, place.y + radius) {
+                    var h = UInt64(bitPattern: Int64(gx) &* 73_856_093 ^ Int64(gy) &* 19_349_663) &* 0x9E37_79B9_7F4A_7C15
+                    h ^= h >> 29
+                    let p = PlanePoint(x: gx * step + Double(h % 70) / 10, y: gy * step + Double(h / 70 % 70) / 10), draw = h / 4900 % 10
+                    gy += 1
+                    guard draw < 5, inside(p), distanceToPath(p) > 4, taken.insert(cell(p, 9)).inserted else { continue }
+                    items.append(.init(model: draw == 0 ? "park-flowers" : "park-bush", point: p, bearing: Double(h % 360), size: 1.3 + Double(h % 7) / 10))
+                }
+                gx += 1
+            }
+        }
+        return items
+    }
+
+    static func rings(_ features: [QueriedSourceFeature], _ plane: LocalPlane) -> [[[PlanePoint]]] {
+        features.flatMap { feature -> [Polygon] in
+            switch feature.queriedFeature.feature.geometry {
+            case .polygon(let polygon): [polygon]
+            case .multiPolygon(let group): group.polygons
+            default: []
+            }
+        }.map { $0.coordinates.map { $0.dropLast().map(plane.point) } }.filter { ($0.first?.count ?? 0) > 2 }
+    }
+
+    static func lines(_ features: [QueriedSourceFeature], _ plane: LocalPlane) -> [[PlanePoint]] {
+        features.flatMap { feature -> [[CLLocationCoordinate2D]] in
+            switch feature.queriedFeature.feature.geometry {
+            case .lineString(let line): [line.coordinates]
+            case .multiLineString(let group): group.coordinates
+            default: []
+            }
+        }.map { $0.map(plane.point) }
+    }
+}

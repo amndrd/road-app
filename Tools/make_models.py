@@ -43,3 +43,17 @@ u=mat('Unit',0x9AA6C8); ud=mat('UnitDark',0x55618C); wood=mat('Wood',0xA88A78); 
 save('roof-unit',[box(0,0,0,3.2,2.2,1.5,u),cyl(-.7,0,1.5,.65,.25,ud,10),cyl(.8,0,1.5,.65,.25,ud,10),box(3.4,1.2,0,1.6,1.6,1.0,ud)])
 save('roof-garden',[box(0,0,0,7,5,.35,wood),box(-1.7,.9,.35,2.8,2.4,.3,grass),box(1.9,-1,.35,2.4,2.2,.3,grass),blob(-1.9,1,1.7,1.2,.95,leaf,1,1),blob(-.9,.6,1.3,.8,.95,top,2,1),blob(2.1,-1,1.5,1.0,.95,dark,3,1),blob(1.3,-.6,1.1,.6,.95,top,4,1)])
 save('roof-tank',[cyl(a,b,0,.1,2.2,ud,5) for a in(-.9,.9) for b in(-.9,.9)]+[cyl(0,0,2.2,1.4,2.6,wood,12),cyl(0,0,4.8,1.6,1.1,ud,12,0)])
+
+# Mobilier des parcs
+glowp=mat('Petal',0xE3B3CF)
+petal2=mat('Petal2',0xF0D9A0)
+wood=mat('Wood',0xA88A78)
+ud=mat('UnitDark',0x55618C)
+stone=mat('Stone',0x9AA6C8)
+water=mat('Water',0x58B8E0,.3)
+save('park-bush',[blob(0,0,.55,.95,.8,leaf,7,2),blob(1.0,.3,.45,.7,.8,top,8,1),blob(-.9,.3,.42,.7,.8,dark,9,1)])
+import random
+random.seed(4)
+save('park-flowers',[cyl(0,0,0,1.7,.22,dark,10,1.6)]+[blob(random.uniform(-1.1,1.1),random.uniform(-1.1,1.1),.4,.3,.9,[glowp,petal2,top][i%3],i,1) for i in range(12)])
+save('park-bench',[box(0,0,.42,2.2,.6,.12,wood),box(0,-.3,.7,2.2,.1,.5,wood),box(-.8,0,0,.12,.5,.42,ud),box(.8,0,0,.12,.5,.42,ud)])
+save('park-fountain',[cyl(0,0,0,3.2,.6,stone,20),cyl(0,0,.5,2.8,.16,water,20),cyl(0,0,.5,.35,1.4,stone,10),cyl(0,0,1.8,.5,.3,stone,14,1.3),cyl(0,0,2.05,1.15,.08,water,14)])

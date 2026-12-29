@@ -19,6 +19,19 @@ enum MapTheme {
     static let buildings = [0x6A6A9C, 0x5F7898, 0x56778A, 0x6C6690].map { UIColor(hex: $0) }
     /// Toits un peu plus clairs que les murs, dans le même ordre.
     static let roofs = [0x8785BE, 0x7C97BB, 0x7199AC, 0x8D86B6].map { UIColor(hex: $0) }
+    static let paving = UIColor(hex: 0x37446F)
+    static let plaza = UIColor(hex: 0x465688)
+    static let path = UIColor(hex: 0x5B7FA0)
+    static let lawn = UIColor(hex: 0x0F6A72)
+    static let grass = UIColor(hex: 0x127173)
+    static let wood = UIColor(hex: 0x0B5663)
+    static let garden = UIColor(hex: 0x1D8280)
+    static let pitch = UIColor(hex: 0x2A8C8C)
+    static let pitchLine = UIColor(hex: 0x7CC3BF)
+    static let hedge = UIColor(hex: 0x2B8A80)
+    static let water = UIColor(hex: 0x1B4F86)
+    static let land = UIColor(hex: 0x2A3558)
+    static let greenspace = UIColor(hex: 0x0D6470)
     static let window = UIColor(hex: 0x3B477A)
     static let door = UIColor(hex: 0xFFD59A)
     static let landmark = UIColor(hex: 0x7579AE)
@@ -33,13 +46,13 @@ enum MapTheme {
             showRoadLabels: false,
             showPedestrianRoads: false,
             colorBuildings: color(0x465580), // Seulement l'empreinte au sol : nos propres immeubles sortent par-dessus.
-            colorCommercial: color(0x222C47),
-            colorEducation: color(0x222C47),
-            colorGreenspace: color(0x0D6470),
+            colorCommercial: StyleColor(land),
+            colorEducation: StyleColor(land),
+            colorGreenspace: StyleColor(greenspace),
             colorHdRoads: color(0x6F8CC8),
-            colorIndustrial: color(0x222C47),
-            colorLand: color(0x222C47),
-            colorMedical: color(0x222C47),
+            colorIndustrial: StyleColor(land),
+            colorLand: StyleColor(land),
+            colorMedical: StyleColor(land),
             colorMotorways: color(0x6884C0),
             colorRoads: color(0x7690C2),
             colorTrunks: color(0x7088C4),
