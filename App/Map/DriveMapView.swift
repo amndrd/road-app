@@ -31,6 +31,7 @@ struct DriveMapView: View {
                             .slot(.bottom)
                     }
                     lights
+                    bridgeEdges
                     buildings
                     routeLines
                     signs
@@ -111,6 +112,34 @@ struct DriveMapView: View {
             .fillExtrusionEdgeRadius(0.3)
             .fillExtrusionAmbientOcclusionIntensity(0.35)
             .fillExtrusionAmbientOcclusionRadius(4)
+            .slot(.middle)
+    }
+
+    /// Gros bord bleu nuit le long des ponts et des bretelles en hauteur.
+    @MapContentBuilder private var bridgeEdges: some MapContent {
+        VectorSource(id: "detailed-roads").url("mapbox://mapbox.hd-road-v1-bounded")
+        LineLayer(id: "bridge-edges", source: "detailed-roads")
+            .sourceLayer("hd_road_line")
+            .minZoom(16)
+            .filter(Exp(.all) {
+                Exp(.eq) { Exp(.get) { "class" }; "edge" }
+                Exp(.gt) { Exp(.get) { "level" }; 0 }
+                Exp(.neq) { Exp(.get) { "type" }; "bridge_edge" } // raccords en travers de la route
+            })
+            .lineElevationReference(.hdRoadMarkup)
+            .lineColor(MapTheme.bridgeEdge)
+            .lineWidth(Exp(.interpolate) {
+                Exp(.exponential) { 2 }
+                Exp(.zoom)
+                16
+                1.5
+                18
+                8.0
+                21
+                64.0
+            })
+            .lineJoin(.round)
+            .lineEmissiveStrength(0.6)
             .slot(.middle)
     }
 

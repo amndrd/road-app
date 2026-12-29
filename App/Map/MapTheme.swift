@@ -12,6 +12,7 @@ enum MapTheme {
     static let turnBubbleText = UIColor(hex: 0x12304A)
     static let puck = UIColor(hex: 0x1D46C1)
     static let parkText = UIColor(hex: 0xA9C39A)
+    static let bridgeEdge = UIColor(hex: 0x131C3F)
     static let ground = UIColor(hex: 0x222C47)
     static let fog = UIColor(hex: 0x2C3560)
 
