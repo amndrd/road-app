@@ -1,67 +1,71 @@
 import MapboxMaps
 import UIKit
 
-/// Point de vue de la caméra. En ville, elle est plus haute pour que les immeubles ne cachent pas la route.
-struct CameraPreset {
-    let zoom: Double
-    let pitch: Double
-    /// Le relief déforme le bord des routes : on ne le garde que là où le paysage le justifie.
-    let showsTerrain: Bool
+/// Couleurs relevées sur la vidéo de référence. Version sombre ; la version claire viendra ensuite.
+enum MapTheme {
+    static let route = UIColor(hex: 0x4EE0F7)
+    static let routeFlat = UIColor(hex: 0x0C9BEA)
+    static let routeEdge = UIColor(hex: 0x16255A)
+    static let travelled = UIColor(hex: 0xBDB9BE)
+    static let currentStreet = UIColor(hex: 0x1F7DB8)
+    static let turnBubble = UIColor(hex: 0x8FCDE6)
+    static let turnBubbleText = UIColor(hex: 0x12304A)
+    static let puck = UIColor(hex: 0x1D46C1)
+    static let parkText = UIColor(hex: 0xA9C39A)
+    static let ground = UIColor(hex: 0x222C47)
+    static let fog = UIColor(hex: 0x2C3560)
 
-    static let city = CameraPreset(zoom: 19.6, pitch: 68, showsTerrain: false)
-    static let open = CameraPreset(zoom: 19.6, pitch: 80, showsTerrain: true)
+    /// Teintes mates des immeubles : violet, bleu ardoise, bleu-vert, mauve.
+    static let buildings = [0x6A6A9C, 0x5F7898, 0x56778A, 0x6C6690].map { UIColor(hex: $0) }
 
-    /// En reculant, la caméra se redresse pour montrer le quartier.
-    func pitch(zoomOut: Double) -> Double {
-        pitch + (45 - pitch) * min(max(zoomOut / DriveController.maxZoomOut, 0), 1)
-    }
-}
-
-/// Apparence de la carte : tout est neutre, seul l'itinéraire est en couleur.
-struct MapTheme: Equatable {
-    let isDay: Bool
-
-    static let accent = UIColor(red: 0.16, green: 0.42, blue: 1, alpha: 1)
-
-    var carEmission: Double { isDay ? 0.1 : 0.5 }
-    var glowOpacity: Double { isDay ? 0.18 : 0.4 }
-    var fog: UIColor { Self.color(isDay ? 0xE9ECF0 : 0x11151D) }
-    var sky: UIColor { Self.color(isDay ? 0xD5DCE6 : 0x0B0E14) }
-
-    var style: MapStyle {
+    static func style(detailedRoads: Bool) -> MapStyle {
         .standard(
-            lightPreset: isDay ? .day : .dusk,
+            lightPreset: .day,
             showPointOfInterestLabels: false,
             showTransitLabels: false,
             showPlaceLabels: false,
             showRoadLabels: false,
             showPedestrianRoads: false,
-            colorBuildings: hex(isDay ? 0xF4F5F7 : 0x8A97B4),
-            colorCommercial: hex(isDay ? 0xDDE0E5 : 0x3E4656),
-            colorEducation: hex(isDay ? 0xDDE0E5 : 0x3E4656),
-            colorGreenspace: hex(isDay ? 0xD0D6D3 : 0x36424C),
-            colorHdRoads: hex(isDay ? 0xB4BAC4 : 0x566075),
-            colorIndustrial: hex(isDay ? 0xDDE0E5 : 0x3E4656),
-            colorLand: hex(isDay ? 0xDDE0E5 : 0x3E4656),
-            colorMedical: hex(isDay ? 0xDDE0E5 : 0x3E4656),
-            colorMotorways: hex(isDay ? 0x8F98A6 : 0x66718A),
-            colorRoads: hex(isDay ? 0x98A0AD : 0x5E6980),
-            colorTrunks: hex(isDay ? 0x8F98A6 : 0x66718A),
-            colorWater: hex(isDay ? 0xBCC8D6 : 0x3A4658),
-            roadsBrightness: 0.4,
+            colorBuildings: color(0x465580), // Seulement l'empreinte au sol : nos propres immeubles sortent par-dessus.
+            colorCommercial: color(0x222C47),
+            colorEducation: color(0x222C47),
+            colorGreenspace: color(0x0D6470),
+            colorHdRoads: color(0x6F8CC8),
+            colorIndustrial: color(0x222C47),
+            colorLand: color(0x222C47),
+            colorMedical: color(0x222C47),
+            colorMotorways: color(0x6884C0),
+            colorRoads: color(0x7690C2),
+            colorTrunks: color(0x7088C4),
+            colorWater: color(0x1B4F86),
+            show3dBuildings: false,
+            show3dLandmarks: false,
+            show3dTrees: true,
             showAdminBoundaries: false,
-            showHdRoads: true,
+            showHdRoads: detailedRoads,
             showLandmarkIconLabels: false,
             showLandmarkIcons: false
         )
     }
 
-    private func hex(_ value: UInt32) -> StyleColor { StyleColor(Self.color(value)) }
+    private static func color(_ value: UInt32) -> StyleColor { StyleColor(UIColor(hex: Int(value))) }
+}
 
-    private static func color(_ value: UInt32) -> UIColor {
-        UIColor(red: CGFloat(value >> 16 & 0xFF) / 255,
-                green: CGFloat(value >> 8 & 0xFF) / 255,
-                blue: CGFloat(value & 0xFF) / 255,
-                alpha: 1)
+extension UIColor {
+    convenience init(hex: Int) {
+        self.init(red: CGFloat(hex >> 16 & 0xFF) / 255,
+                  green: CGFloat(hex >> 8 & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255,
+                  alpha: 1)
+    }
+
+    func mixed(with other: UIColor, _ t: Double) -> UIColor {
+        func parts(_ color: UIColor) -> [CGFloat] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b, a]
+        }
+        let c = zip(parts(self), parts(other)).map { $0 + ($1 - $0) * t }
+        return UIColor(red: c[0], green: c[1], blue: c[2], alpha: c[3])
     }
 }
