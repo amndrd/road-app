@@ -41,11 +41,21 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  RoadAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: RoadApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   RoadApp:
     build:
       targets:
         RoadApp: all
         RoadAppTests: [test]
+        RoadAppUITests: [test]
     test:
-      targets: [RoadAppTests]
+      targets: [RoadAppTests, RoadAppUITests]
