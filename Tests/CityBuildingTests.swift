@@ -146,9 +146,9 @@ final class CityBuildingTests: XCTestCase {
         XCTAssertEqual(building([[square(0, 0, 6)]], height: 90)?.design, .tower)
         XCTAssertEqual(building([[square(0, 0, 6)]], type: "church")?.design, .civic)
         XCTAssertEqual(building([[square(0, 0, 25)]], height: 6)?.design, .hall)
-        let street = (1...60).compactMap { building([[square(0, 0, 8)]], id: Double($0) * 10) }
-        XCTAssertGreaterThan(Set(street.map { "\($0.design) \($0.roof)" }).count, 4)
-        XCTAssertEqual(street.map(\.roof), (1...60).compactMap { building([[square(0, 0, 8)]], id: Double($0) * 10)?.roof })
+        let street = (1...60).compactMap { building([[square(0, 0, 6)]], id: Double($0) * 10, height: 7) }
+        XCTAssertEqual(Set(street.map(\.roof)), ["gabled", "hipped"])
+        XCTAssertEqual(street.map(\.roof), (1...60).compactMap { building([[square(0, 0, 6)]], id: Double($0) * 10, height: 7)?.roof })
     }
 
     func testRoofItemsOnlyOnRoofsWideEnough() {
