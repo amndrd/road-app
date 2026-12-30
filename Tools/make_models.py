@@ -41,7 +41,6 @@ save('tree-pine',[cyl(0,0,0,.25,1.4,bark,6)]+[cyl(0,0,1.1+i*1.7,2.3-i*.5,2.7,[da
 save('tree-poplar',[cyl(0,0,0,.25,1.8,bark,6),blob(0,0,5.2,1.5,2.4,leaf,5),blob(.2,.1,7.4,.95,1.8,top,6)])
 u=mat('Unit',0x9AA6C8); ud=mat('UnitDark',0x55618C); wood=mat('Wood',0xA88A78); grass=mat('Grass',0x2F8F88)
 save('roof-unit',[box(0,0,0,3.2,2.2,1.5,u),cyl(-.7,0,1.5,.65,.25,ud,10),cyl(.8,0,1.5,.65,.25,ud,10),box(3.4,1.2,0,1.6,1.6,1.0,ud)])
-save('roof-garden',[box(0,0,0,7,5,.35,wood),box(-1.7,.9,.35,2.8,2.4,.3,grass),box(1.9,-1,.35,2.4,2.2,.3,grass),blob(-1.9,1,1.7,1.2,.95,leaf,1,1),blob(-.9,.6,1.3,.8,.95,top,2,1),blob(2.1,-1,1.5,1.0,.95,dark,3,1),blob(1.3,-.6,1.1,.6,.95,top,4,1)])
 save('roof-tank',[cyl(a,b,0,.1,2.2,ud,5) for a in(-.9,.9) for b in(-.9,.9)]+[cyl(0,0,2.2,1.4,2.6,wood,12),cyl(0,0,4.8,1.6,1.1,ud,12,0)])
 
 # Mobilier des parcs

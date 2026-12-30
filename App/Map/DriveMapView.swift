@@ -110,9 +110,15 @@ struct DriveMapView: View {
                 Exp(.eq) { Exp(.get) { "underground" }; "false" }
             })
             .fillExtrusionColor(Self.buildingColor)
-            // Sans hauteur, le volume disparaît : `CityScene` a mis un vrai bâtiment à sa place.
-            .fillExtrusionHeight(Self.unlessHidden("height"))
-            .fillExtrusionBase(Self.unlessHidden("min_height"))
+            // Toujours présent, derrière la façade que pose `CityScene` : un immeuble n'est ainsi jamais absent.
+            // Mapbox dessine les deux avec un petit écart : un peu plus bas et reculé, le volume ne passe jamais devant.
+            .fillExtrusionHeight(Exp(.max) {
+                Exp(.sum) { Exp(.number) { Exp(.get) { "min_height" }; 0 }; 0.5 }
+                Exp(.subtract) { Exp(.product) { Exp(.number) { Exp(.get) { "height" }; 0 }; 0.98 }; 0.5 }
+            })
+            .fillExtrusionTranslateAnchor(.viewport)
+            .fillExtrusionTranslate(Self.setBack)
+            .fillExtrusionBase(Exp(.number) { Exp(.get) { "min_height" }; 0 })
             .fillExtrusionVerticalGradient(true)
             .fillExtrusionEdgeRadius(0.3)
             .fillExtrusionAmbientOcclusionIntensity(0.35)
@@ -149,16 +155,6 @@ struct DriveMapView: View {
         Exp(.get) { "to" }
     }
 
-    private static func unlessHidden(_ property: String) -> Exp {
-        let value = Exp(.number) { Exp(.get) { property }; 0 }
-        return Exp(.step) {
-            Exp(.zoom)
-            value
-            CityScene.minimumZoom
-            Exp(.switchCase) { Exp(.boolean) { Exp(.featureState) { "hidden" }; false }; 0; value }
-        }
-    }
-
     /// Mêmes emplacements que les arbres de Mapbox, avec nos propres formes.
     @MapContentBuilder private var trees: some MapContent {
         VectorSource(id: "trees").url("mapbox://mapbox.mapbox-models-v1")
@@ -176,17 +172,27 @@ struct DriveMapView: View {
             .slot(.middle)
     }
 
+    /// Trois mètres vers le fond de l'écran, quel que soit le zoom.
+    private static let setBack = Exp(.interpolate) {
+        Exp(.exponential) { 2 }
+        Exp(.zoom)
+        14
+        [0.0, -0.95]
+        20
+        [0.0, -60.0]
+    }
+
     /// Une teinte par immeuble, toujours la même pour un immeuble donné.
     private static var buildingColor: Exp {
         Exp(.match) {
             Exp(.mod) { Exp(.toNumber) { Exp(.id) }; 4 }
             0
-            MapTheme.buildings[0]
+            MapTheme.volumes[0]
             1
-            MapTheme.buildings[1]
+            MapTheme.volumes[1]
             2
-            MapTheme.buildings[2]
-            MapTheme.buildings[3]
+            MapTheme.volumes[2]
+            MapTheme.volumes[3]
         }
     }
 

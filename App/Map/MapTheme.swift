@@ -19,6 +19,8 @@ enum MapTheme {
     static let buildings = [0x6A6A9C, 0x5F7898, 0x56778A, 0x6C6690].map { UIColor(hex: $0) }
     /// Toits un peu plus clairs que les murs, dans le même ordre.
     static let roofs = [0x8785BE, 0x7C97BB, 0x7199AC, 0x8D86B6].map { UIColor(hex: $0) }
+    /// Volumes simples, vus avant l'arrivée des fenêtres : d'en haut, on voit surtout leur toit.
+    static let volumes = [0x807EB6, 0x758FB2, 0x6A91A4, 0x857EAD].map { UIColor(hex: $0) }
     static let paving = UIColor(hex: 0x37446F)
     static let plaza = UIColor(hex: 0x465688)
     static let path = UIColor(hex: 0x5B7FA0)

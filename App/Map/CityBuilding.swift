@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Bâtiment tel que la carte le donne, en mètres.
@@ -6,7 +7,9 @@ struct CityBuilding {
     var height: Double
     var base: Double
     var type: String
-    /// Contours simples : une forme par morceau, sans cour intérieure.
+    /// Forme complète, cours comprises.
+    var shape: [[[PlanePoint]]]
+    /// La même, en contours simples : une forme par morceau, sans cour intérieure.
     var pieces: [Piece]
 
     struct Piece {
@@ -16,18 +19,34 @@ struct CityBuilding {
     }
 
     init?(id: Double, height: Double, base: Double, type: String, polygons: [[[PlanePoint]]]) {
-        // Une tuile de moins bon niveau peut redonner le même morceau : on garde le plus grand.
-        var kept: [[[PlanePoint]]] = []
-        for rings in polygons.sorted(by: { Outline.area($0.first ?? []) > Outline.area($1.first ?? []) }) {
-            guard let outer = rings.first, Outline.area(outer) > 4 else { continue }
-            if !kept.contains(where: { Outline.contains(Outline.center(outer), $0[0]) }) { kept.append(rings) }
+        // La même forme revient souvent plusieurs fois, lue dans des carrés voisins.
+        var parts: [[[PlanePoint]]] = []
+        for rings in polygons where Outline.area(rings.first ?? []) > 4 {
+            let (area, center) = (Outline.area(rings[0]), Outline.center(rings[0]))
+            if !parts.contains(where: { abs(Outline.area($0[0]) - area) < area * 0.02 && (Outline.center($0[0]) - center).length < 0.5 }) {
+                parts.append(rings)
+            }
         }
-        pieces = kept.flatMap { Outline.withoutHoles($0) } // Toutes les formes tournent dans le même sens.
+        shape = Outline.union(parts)
+        pieces = shape.flatMap { Outline.withoutHoles($0) } // Toutes les formes tournent dans le même sens.
         guard !pieces.isEmpty, height > base else { return nil }
         (self.id, self.height, self.base, self.type) = (id, height, base, type)
     }
 
+    /// La carte coupe les immeubles au bord de ses carrés : on réunit ce qu'elle donne au fil des lectures.
+    func merging(_ other: CityBuilding) -> CityBuilding {
+        if abs(other.area - area) < area * 0.02, (other.center - center).length < 0.5 {
+            // De loin, la carte simplifie les contours : on garde le plus précis.
+            return other.corners > corners ? other : self
+        }
+        guard let whole = CityBuilding(id: id, height: height, base: base, type: type, polygons: shape + other.shape),
+              whole.area > area * 1.02 else { return self }
+        return whole
+    }
+
     var center: PlanePoint { Outline.center(pieces[0].outline) }
+
+    var corners: Int { shape.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } } }
 
     var area: Double { pieces.reduce(0) { $0 + Outline.area($1.outline) } }
 
@@ -51,6 +70,41 @@ struct CityBuilding {
     static func sharedWalls(_ buildings: some Collection<CityBuilding>) -> Set<WallKey> {
         let all = Set(buildings.flatMap { $0.pieces.flatMap { $0.walls.map(WallKey.init) } })
         return all.filter { all.contains($0.reversed) }
+    }
+
+    // MARK: Façade
+
+    /// Couleur, tirée de la même façon que celle du volume simple.
+    var tint: Int { Int(abs(id).truncatingRemainder(dividingBy: 4)) }
+
+    /// La façade enveloppe le volume simple, toujours présent dessous : ainsi, un immeuble n'est jamais absent.
+    static let skin = 0.35
+
+    /// Deux façades voisines de même hauteur scintilleraient là où elles se touchent.
+    var facadeHeight: Double { height + Self.skin + Double(pick(8, salt: 4)) * 0.02 }
+
+    /// Hauteur du plus haut immeuble derrière chaque mur.
+    static func wallHeights(_ buildings: some Collection<CityBuilding>) -> [WallKey: Double] {
+        var heights: [WallKey: Double] = [:]
+        for building in buildings {
+            for wall in building.pieces.flatMap(\.walls) { heights[WallKey(wall), default: 0] = max(heights[WallKey(wall)] ?? 0, building.height) }
+        }
+        return heights
+    }
+
+    /// Un morceau agrandi, sauf du côté des coupes et des voisins au moins aussi hauts.
+    func wrapped(_ piece: Piece, neighbours: [WallKey: Double]) -> Piece {
+        let ring = piece.outline, real = Set(piece.walls.map(WallKey.init))
+        let growth = ring.indices.map { i -> Double in
+            let key = WallKey((ring[i], ring[(i + 1) % ring.count]))
+            return real.contains(key) && (neighbours[key.reversed] ?? 0) < height ? Self.skin : 0
+        }
+        let outline = Outline.grown(ring, by: growth)
+        let walls = ring.indices.compactMap { i -> (PlanePoint, PlanePoint)? in
+            let next = (i + 1) % ring.count
+            return real.contains(WallKey((ring[i], ring[next]))) ? (outline[i], outline[next]) : nil
+        }
+        return Piece(outline: outline, walls: walls)
     }
 
     // MARK: Dessin
@@ -107,7 +161,7 @@ struct CityBuilding {
 
     struct RoofItem { var model: String; var point: PlanePoint; var height: Double; var bearing: Double }
 
-    /// Jardin, ventilation ou réservoir posé sur les toits plats assez grands.
+    /// Ventilation ou réservoir posé sur les toits plats assez grands.
     func roofItem(waterTanks: Bool) -> RoofItem? {
         // Les très grands bâtiments et les édifices publics sont souvent des monuments, qui ont déjà leur vrai toit.
         guard hasFlatRoof, height > 9, design != .civic, pieces.count == 1, let main = pieces.first,
@@ -119,7 +173,6 @@ struct CityBuilding {
         for (a, b) in [(6.0, 4.5), (6, -4.5), (-6, 4.5), (-6, -4.5)] where !Outline.contains(center + along * a + across * b, main.outline) { return nil }
         let model: String
         switch pick(10, salt: 3) {
-        case 0..<3: model = "roof-garden"
         case 3..<5: model = waterTanks ? "roof-tank" : "roof-unit"
         case 5..<7: model = "roof-unit"
         default: return nil
@@ -155,6 +208,112 @@ enum Outline {
             if (a.y > p.y) != (b.y > p.y), p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) { inside.toggle() }
         }
         return inside
+    }
+
+    /// Réunit des formes qui se chevauchent ou se touchent.
+    static func union(_ polygons: [[[PlanePoint]]]) -> [[[PlanePoint]]] {
+        guard polygons.count > 1, let origin = polygons.first?.first?.first else { return polygons }
+        let path = polygons.map { rings -> CGPath in
+            let path = CGMutablePath()
+            for ring in rings {
+                path.addLines(between: ring.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) })
+                path.closeSubpath()
+            }
+            return path.normalized(using: .evenOdd)
+        }.reduce(CGMutablePath() as CGPath) { $0.union($1) }
+        var rings: [[PlanePoint]] = []
+        path.applyWithBlock { element in
+            switch element.pointee.type {
+            case .moveToPoint: rings.append([PlanePoint(x: element.pointee.points[0].x + origin.x, y: element.pointee.points[0].y + origin.y)])
+            case .addLineToPoint: rings[rings.count - 1].append(PlanePoint(x: element.pointee.points[0].x + origin.x, y: element.pointee.points[0].y + origin.y))
+            default: break
+            }
+        }
+        // Les raccords laissent parfois de minuscules trous ou éclats.
+        let kept = rings.map { simplified($0) }.filter { $0.count > 2 && area($0) > 1 }.sorted { area($0) > area($1) }
+        var result: [[[PlanePoint]]] = []
+        for ring in kept {
+            let depth = kept.filter { area($0) > area(ring) && contains(ring[0], $0) }.count
+            if depth % 2 == 0 {
+                result.append([ring])
+            } else if let owner = result.lastIndex(where: { contains(ring[0], $0[0]) }) {
+                result[owner].append(ring)
+            }
+        }
+        return result
+    }
+
+    /// Retire les points inutiles, à moins de 15 cm de la ligne droite entre leurs voisins.
+    private static func simplified(_ ring: [PlanePoint]) -> [PlanePoint] {
+        var points = ring, i = 0
+        while points.count > 3, i < points.count {
+            let a = points[(i + points.count - 1) % points.count], p = points[i], b = points[(i + 1) % points.count]
+            let side = b - a, length = side.length
+            let distance = length < 0.01 ? (p - a).length : abs(side.x * (p.y - a.y) - side.y * (p.x - a.x)) / length
+            if distance < 0.15 { points.remove(at: i) } else { i += 1 }
+        }
+        return points
+    }
+
+    /// Partie d'un contour située dans un rectangle.
+    static func clipped(_ ring: [PlanePoint], to box: Box) -> [PlanePoint] {
+        box.sides.reduce(ring) { ring, side in
+            var kept: [PlanePoint] = []
+            for i in ring.indices {
+                let a = ring[i], b = ring[(i + 1) % ring.count], (da, db) = (side(a), side(b))
+                if da >= 0 { kept.append(a) }
+                if (da >= 0) != (db >= 0) { kept.append(a + (b - a) * (da / (da - db))) }
+            }
+            return kept
+        }
+    }
+
+    /// Même découpe pour un seul mur.
+    static func clipped(_ wall: (PlanePoint, PlanePoint), to box: Box) -> (PlanePoint, PlanePoint)? {
+        var (a, b) = wall
+        for side in box.sides {
+            let (da, db) = (side(a), side(b))
+            if da < 0, db < 0 { return nil }
+            let crossing = a + (b - a) * (da / (da - db))
+            if da < 0 { a = crossing } else if db < 0 { b = crossing }
+        }
+        return (a, b)
+    }
+
+    /// Rectangle aligné sur les axes.
+    struct Box {
+        var low: PlanePoint, high: PlanePoint
+
+        /// Distance à chaque bord, positive à l'intérieur.
+        var sides: [(PlanePoint) -> Double] {
+            [{ $0.x - low.x }, { high.x - $0.x }, { $0.y - low.y }, { high.y - $0.y }]
+        }
+
+        init(low: PlanePoint, high: PlanePoint) { (self.low, self.high) = (low, high) }
+
+        init(around points: [PlanePoint]) {
+            low = PlanePoint(x: points.map(\.x).min() ?? 0, y: points.map(\.y).min() ?? 0)
+            high = PlanePoint(x: points.map(\.x).max() ?? 0, y: points.map(\.y).max() ?? 0)
+        }
+
+        func contains(_ other: Box) -> Bool {
+            other.low.x >= low.x && other.high.x <= high.x && other.low.y >= low.y && other.high.y <= high.y
+        }
+    }
+
+    /// Pousse chaque côté vers l'extérieur, de sa propre distance.
+    static func grown(_ ring: [PlanePoint], by distances: [Double]) -> [PlanePoint] {
+        let turn = signedArea(ring) > 0 ? 1.0 : -1.0, n = ring.count
+        return ring.indices.map { i in
+            let before = (i + n - 1) % n, p = ring[i], u = p - ring[before], v = ring[(i + 1) % n] - p
+            guard u.length > 0.01, v.length > 0.01 else { return p }
+            let a = PlanePoint(x: u.y, y: -u.x) * (turn / u.length), b = PlanePoint(x: v.y, y: -v.x) * (turn / v.length)
+            let (da, db) = (distances[before], distances[i]), sine = a.x * b.y - a.y * b.x
+            // Côtés presque alignés : leur croisement serait trop loin.
+            guard abs(sine) > 0.2 else { return p + a * (da / 2) + b * (db / 2) }
+            let move = PlanePoint(x: (da * b.y - db * a.y) / sine, y: (db * a.x - da * b.x) / sine)
+            return move.length > 1.5 ? p + move * (1.5 / move.length) : p + move
+        }
     }
 
     /// Mapbox ne sait pas dessiner les façades d'un bâtiment avec cour : on le coupe en morceaux qui se touchent.

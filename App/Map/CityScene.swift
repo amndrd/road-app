@@ -14,13 +14,12 @@ final class CityScene {
 
     /// En dessous, on voit la ville de trop loin pour distinguer les fenêtres.
     nonisolated static let minimumZoom = 15
-    private static let roofModels = ["roof-garden", "roof-unit", "roof-tank"]
+    private static let roofModels = ["roof-unit", "roof-tank"]
 
     private let map: MapboxMap
     private let plane: LocalPlane
     /// Carrés demandés par la carte, avec les bâtiments déjà envoyés.
     private var tiles: [CityTile: [Double: CityBuilding]] = [:]
-    private var hidden: Set<Double> = []
     /// Tous les immeubles déjà lus, pour remplir un nouveau carré sans relire la carte.
     private var known: [Double: CityBuilding] = [:]
     private var lastQuery = Date.distantPast
@@ -29,6 +28,8 @@ final class CityScene {
     private var hasNewTile = false
     private var isBusy = false
     private var isWaiting = false
+    /// Carrés dont la réponse se prépare : la carte les demande souvent deux fois de suite.
+    private var opening: Set<CityTile> = []
 
     init(map: MapboxMap, plane: LocalPlane) throws {
         self.map = map
@@ -43,7 +44,7 @@ final class CityScene {
             fetchTileFunction: { [weak self] id in Task { @MainActor in self?.open(CityTile(id)) } },
             // La carte annule aussi des carrés qu'elle affiche encore : `forgetFarTiles` s'en charge à sa place.
             cancelTileFunction: { _ in },
-            minZoom: zoom, maxZoom: zoom + 1,
+            minZoom: zoom, maxZoom: zoom, // Un seul niveau de détail : rien ne disparaît en zoomant.
             tileOptions: TileOptions(tolerance: 0, tileSize: 512, buffer: 128, clip: false, wrap: false))))
         // Mapbox n'accepte pas de modèles 3D dans les carrés : les objets des toits ont leur propre source, légère.
         var roofs = GeoJSONSource(id: ID.roofs)
@@ -88,26 +89,33 @@ final class CityScene {
     // MARK: Carrés de ville
 
     private func open(_ tile: CityTile) {
-        // La carte peut redemander un carré qu'elle a oublié : on lui redonne son contenu.
-        let known = tiles[tile] ?? [:]
-        tiles[tile] = known
-        if known.isEmpty {
+        guard opening.insert(tile).inserted else { return }
+        if tiles[tile] == nil { tiles[tile] = [:] }
+        if tiles[tile]?.isEmpty == true {
             hasNewTile = true
             updateSoon()
         }
-        // Une réponse tout de suite, même vide : sans elle, la carte attendrait ce carré pour se dire prête.
-        send(known, to: tile)
+        // On répond avec tout ce qu'on connaît déjà du quartier. Même vide, la réponse est nécessaire :
+        // sans elle, la carte attendrait ce carré pour se dire prête.
+        let current = tiles[tile] ?? [:], known = known, plane = plane
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(30))
+            let (buildings, features) = await Task.detached(priority: .userInitiated) {
+                let mine = CityTile.fill([tile: current], with: known, plane: plane)[tile] ?? current
+                return (mine, Self.features(mine.values, in: tile, plane: plane))
+            }.value
+            // Une lecture plus complète a pu arriver entre-temps.
+            self?.opening.remove(tile)
+            guard let self, let now = self.tiles[tile], now.count <= buildings.count else { return }
+            self.tiles[tile] = buildings
+            try? map.setCustomGeometrySourceTileData(forSourceId: ID.city, tileId: tile.canonical, features: features)
+        }
     }
 
     /// Libère la mémoire des quartiers laissés loin derrière.
     private func forgetFarTiles(from place: PlanePoint) {
         tiles = tiles.filter { (plane.point($0.key.center) - place).length < 3000 }
         known = known.filter { ($0.value.center - place).length < 3000 }
-    }
-
-    private func send(_ buildings: [Double: CityBuilding], to tile: CityTile) {
-        let features = Self.features(buildings.values, in: tile, plane: plane)
-        try? map.setCustomGeometrySourceTileData(forSourceId: ID.city, tileId: tile.canonical, features: features)
     }
 
     /// À appeler quand la carte a fini de recevoir un morceau de rue ou de ville.
@@ -147,7 +155,7 @@ final class CityScene {
             let (buildings, changes) = await Task.detached(priority: .utility) { [found] in
                 // Un immeuble à cheval sur deux morceaux de carte s'agrandit quand le second arrive.
                 let buildings = known.merging(CityBuilding.read(found.map(\.queriedFeature.feature), plane: plane)) {
-                    $1.area > $0.area * 1.02 ? $1 : $0
+                    $0.merging($1)
                 }
                 let changed = CityTile.fill(tiles, with: buildings, plane: plane)
                 return (buildings, changed.map { ($0.key, $0.value, Self.features($0.value.values, in: $0.key, plane: plane)) })
@@ -160,7 +168,7 @@ final class CityScene {
     /// Lire toute la ville d'un coup fige l'image un dixième de seconde : on la lit en plusieurs fois.
     private static let parts = 13
     /// Repos entre deux lectures, en secondes.
-    private static let pause = 2.0
+    private static let pause = 4.0
 
     private func readBuildings(part: Int) async -> [QueriedSourceFeature] {
         let options = SourceQueryOptions(sourceLayerIds: ["building"], filter: [
@@ -180,33 +188,35 @@ final class CityScene {
             try? await Task.sleep(for: .milliseconds(60))
         }
         if !changes.isEmpty { showRoofs() }
-        // Le volume simple ne s'efface qu'une fois la façade en place : rien ne clignote.
-        if !changes.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
-        refreshHidden()
         lastQuery = Date()
         isBusy = false
     }
 
     /// Bâtiments traduits pour la carte. Chaque mur percé coûte du temps d'envoi : on ne garde que ceux qui se voient.
     private nonisolated static func features(_ buildings: some Collection<CityBuilding>, in tile: CityTile, plane: LocalPlane) -> [Feature] {
-        // Au loin, seuls les grands murs ont des fenêtres.
-        let shortest = tile.z > minimumZoom ? 2.5 : 9
-        let shared = CityBuilding.sharedWalls(buildings)
+        let shortest = 4.0, box = tile.box(in: plane)
+        let shared = CityBuilding.sharedWalls(buildings), neighbours = CityBuilding.wallHeights(buildings)
         var all: [Feature] = []
         for building in buildings {
-            let common: JSONObject = ["source_id": .number(building.id), "height": .number(building.height), "min_height": .number(building.base)]
+            // La carte refuse les immeubles qui débordent de leur carré : chaque carré en dessine sa part.
+            let skins = building.pieces.map { building.wrapped($0, neighbours: neighbours) }
+            let isWhole = box.contains(.init(around: skins.flatMap(\.outline)))
+            let common: JSONObject = ["source_id": .number(building.id), "height": .number(building.facadeHeight), "min_height": .number(building.base)]
             let look: JSONObject = ["facade": .boolean(building.height - building.base > 3.5),
-                                    "roof": .string(building.roof), "design": .string(building.design.rawValue),
+                                    "roof": .string(isWhole ? building.roof : "flat"), "design": .string(building.design.rawValue),
                                     "floors": .number(building.floors),
-                                    "tint": .number(Double(building.pick(MapTheme.buildings.count, salt: 0)))]
-            for piece in building.pieces {
-                let ring = piece.outline.map(plane.coordinate)
+                                    "tint": .number(Double(building.tint))]
+            for (piece, skin) in zip(building.pieces, skins) {
+                let outline = isWhole ? skin.outline : Outline.clipped(skin.outline, to: box)
+                guard outline.count > 2, Outline.area(outline) > 0.5 else { continue }
+                let ring = outline.map(plane.coordinate)
                 var body = Feature(geometry: .polygon(Polygon([ring + [ring[0]]])))
                 body.identifier = .number(building.id)
                 body.properties = common.merging(look) { a, _ in a }
                 all.append(body)
                 // Mapbox ne perce des fenêtres que dans les murs décrits ainsi, un par un.
-                for wall in piece.walls where (wall.1 - wall.0).length > shortest && !shared.contains(.init(wall)) {
+                for (wall, original) in zip(skin.walls, piece.walls) where !shared.contains(.init(original)) {
+                    guard let wall = isWhole ? wall : Outline.clipped(wall, to: box), (wall.1 - wall.0).length > shortest else { continue }
                     var line = Feature(geometry: .lineString(LineString([plane.coordinate(wall.0), plane.coordinate(wall.1)])))
                     line.identifier = .number(building.id)
                     // Sans ces trois informations, le mur reste nu.
@@ -224,26 +234,10 @@ final class CityScene {
         let features = buildings.values.compactMap { building -> Feature? in
             guard let item = building.roofItem(waterTanks: waterTanks) else { return nil }
             var feature = Feature(geometry: .point(Point(plane.coordinate(item.point))))
-            feature.properties = ["model": .string(item.model), "height": .number(item.height), "bearing": .number(item.bearing)]
+            feature.properties = ["model": .string(item.model), "height": .number(building.facadeHeight), "bearing": .number(item.bearing)]
             return feature
         }
         map.updateGeoJSONSource(withId: ID.roofs, geoJSON: .featureCollection(FeatureCollection(features: features)))
-    }
-
-    /// Efface les volumes simples remplacés, et remet ceux dont le carré est parti.
-    private func refreshHidden() {
-        // La carte affiche l'un ou l'autre niveau de détail : la façade doit être prête dans tous ceux qui sont ouverts.
-        var now: Set<Double> = []
-        let zooms = Set(tiles.keys.map(\.z))
-        for (id, building) in tiles.values.joined() where !now.contains(id) {
-            let center = plane.coordinate(building.center)
-            if zooms.allSatisfy({ tiles[CityTile(z: $0, containing: center)]?.keys.contains(id) != false }) { now.insert(id) }
-        }
-        for id in hidden.symmetricDifference(now) {
-            map.setFeatureState(sourceId: "streets", sourceLayerId: "building", featureId: String(Int(id)),
-                                state: ["hidden": now.contains(id)]) { _ in }
-        }
-        hidden = now
     }
 
     // MARK: Couches
@@ -327,11 +321,13 @@ final class CityScene {
     }
 }
 
-/// Carré de la carte. Un bâtiment appartient au carré où se trouve son centre, et n'est donc jamais coupé.
+/// Carré de la carte. Un immeuble à cheval appartient à tous les carrés qu'il touche.
 struct CityTile: Hashable {
     var z: Int, x: Int, y: Int
 
     init(_ id: CanonicalTileID) { (z, x, y) = (Int(id.z), Int(id.x), Int(id.y)) }
+
+    init(z: Int, x: Int, y: Int) { (self.z, self.x, self.y) = (z, x, y) }
 
     init(z: Int, containing c: CLLocationCoordinate2D) {
         let n = pow(2, Double(z)), latitude = c.latitude * .pi / 180
@@ -345,6 +341,14 @@ struct CityTile: Hashable {
         return .init(latitude: atan(sinh(.pi * (1 - 2 * (Double(y) + 0.5) / n))) * 180 / .pi, longitude: (Double(x) + 0.5) / n * 360 - 180)
     }
 
+    func box(in plane: LocalPlane) -> Outline.Box {
+        let n = pow(2, Double(z))
+        func corner(_ x: Int, _ y: Int) -> PlanePoint {
+            plane.point(.init(latitude: atan(sinh(.pi * (1 - 2 * Double(y) / n))) * 180 / .pi, longitude: Double(x) / n * 360 - 180))
+        }
+        return .init(low: corner(x, y + 1), high: corner(x + 1, y))
+    }
+
     var canonical: CanonicalTileID { CanonicalTileID(z: UInt8(z), x: UInt32(x), y: UInt32(y)) }
 
     /// Range les immeubles dans leurs carrés. Ne renvoie que les carrés qui ont gagné quelque chose.
@@ -353,16 +357,22 @@ struct CityTile: Hashable {
         let zooms = Set(tiles.keys.map(\.z))
         var changed: [CityTile: [Double: CityBuilding]] = [:], completed: Set<CityTile> = []
         for (id, building) in buildings {
-            let center = plane.coordinate(building.center)
+            let box = Outline.Box(around: building.pieces.flatMap(\.outline))
             for z in zooms {
-                let tile = CityTile(z: z, containing: center)
-                guard let known = tiles[tile] else { continue }
-                // Un bâtiment à cheval sur deux tuiles s'agrandit quand la seconde arrive.
-                if let old = known[id] {
-                    if building.area < old.area * 1.02 { continue }
-                    completed.insert(tile)
+                let first = CityTile(z: z, containing: plane.coordinate(PlanePoint(x: box.low.x, y: box.high.y)))
+                let last = CityTile(z: z, containing: plane.coordinate(PlanePoint(x: box.high.x, y: box.low.y)))
+                for x in first.x...last.x {
+                    for y in first.y...last.y {
+                        let tile = CityTile(z: z, x: x, y: y)
+                        guard let known = tiles[tile] else { continue }
+                        // Un immeuble se complète au fil des lectures.
+                        if let old = known[id] {
+                            if building.area < old.area * 1.02 { continue }
+                            completed.insert(tile)
+                        }
+                        changed[tile, default: known][id] = building
+                    }
                 }
-                changed[tile, default: known][id] = building
             }
         }
         // Pour un ou deux bâtiments de plus, on ne renvoie pas tout le carré : ils gardent leur volume simple.
