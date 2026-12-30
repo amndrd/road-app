@@ -15,7 +15,7 @@ struct DriveMapView: View {
                                              zoom: CameraRig.driveZoom,
                                              bearing: controller.start.cameraBearing,
                                              pitch: CameraRig.drivePitch)) {
-                    if controller.route.showsTerrain {
+                    if controller.trip == .demo(.mountain) {
                         Self.relief
                         // Le relief de Mapbox monte par paliers : de près, il découpe les routes en dents de scie.
                         // On le garde pour les vues d'ensemble, et on dessine ses ombres au sol pour la conduite.
@@ -139,6 +139,13 @@ struct DriveMapView: View {
             .sourceLayer("hd_road_line")
             .minZoom(16)
             .lineOpacity(0)
+    }
+
+    /// Sans la seconde langue, comme `StreetName.short`.
+    private static let shortName = Exp(.switchCase) {
+        Exp(.inExpression) { " – "; Exp(.get) { "name" } }
+        Exp(.slice) { Exp(.get) { "name" }; 0; Exp(.indexOf) { " – "; Exp(.get) { "name" } } }
+        Exp(.get) { "name" }
     }
 
     /// Ligne redessinée en roulant ; `lineMetrics` permet d'y faire varier couleur et hauteur.
@@ -280,7 +287,7 @@ struct DriveMapView: View {
 
     private var routeSource: GeoJSONSource {
         var source = GeoJSONSource(id: ID.route)
-        source.data = .geometry(.lineString(LineString(controller.path.coordinates)))
+        source.data = controller.path.map { .geometry(.lineString(LineString($0.coordinates))) } ?? .featureCollection(FeatureCollection(features: []))
         source.lineMetrics = true // nécessaire pour séparer le trajet parcouru du trajet restant
         return source
     }
@@ -402,7 +409,7 @@ struct DriveMapView: View {
             .iconTextFitPadding(UIEdgeInsets(top: 3, left: 6, bottom: 3, right: 6))
             .iconRotationAlignment(.viewport)
             .iconPitchAlignment(.viewport)
-            .textField(Exp(.get) { "name" })
+            .textField(Self.shortName)
             .textFont(["DIN Pro Medium", "Arial Unicode MS Regular"])
             .textSize(12)
             .textRotationAlignment(.viewport)
@@ -412,9 +419,9 @@ struct DriveMapView: View {
             .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
 
-        points("signals", controller.path.signals, image: "signal", minZoom: 15.5, overlap: false)
-        points("cameras", controller.path.cameras, image: "speed-camera", minZoom: 13)
-        points("end", controller.path.coordinates.suffix(1), image: "destination", minZoom: 0)
+        points("signals", controller.path?.signals ?? [], image: "signal", minZoom: 15.5, overlap: false)
+        points("cameras", controller.path?.cameras ?? [], image: "speed-camera", minZoom: 13)
+        points("end", controller.path?.coordinates.suffix(1) ?? [], image: "destination", minZoom: 0)
 
         GeoJSONSource(id: ID.turns).data(.featureCollection(FeatureCollection(features: [])))
         SymbolLayer(id: "turn-bubbles", source: ID.turns)

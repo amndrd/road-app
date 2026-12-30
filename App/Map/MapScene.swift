@@ -36,7 +36,13 @@ final class MapScene {
     private var city: CityScene?
     private var ground: GroundScene?
     private var water: WaterScene?
-    private let path: RoutePath
+    /// Absent en balade libre.
+    private let path: RoutePath?
+    private let plane: LocalPlane
+    private weak var controller: DriveController?
+    private var roads: RoadReader?
+    private var surfaces = RoadSurfaces()
+    private var freeTrail = FreeTrail()
     private let arrows: [TurnArrow]
     private let padding: UIEdgeInsets
     private let height: Double
@@ -64,14 +70,17 @@ final class MapScene {
     init(map: MapboxMap, controller: DriveController, size: CGSize) {
         self.map = map
         path = controller.path
+        plane = controller.plane
+        self.controller = controller
+        if controller.isLive { roads = RoadReader(map: map, plane: plane) }
         arrows = controller.arrows
         height = size.height
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
-        attempt { ground = try GroundScene(map: map, plane: path.plane) }
+        attempt { ground = try GroundScene(map: map, plane: plane) }
         attempt { water = try WaterScene(map: map) }
-        attempt { city = try CityScene(map: map, plane: path.plane) }
+        attempt { city = try CityScene(map: map, plane: plane) }
     }
 
     var currentView: CameraRig.View {
@@ -82,8 +91,9 @@ final class MapScene {
     func draw(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) {
         last = (frame, rig, style)
         if abs(frame.distance - lastHeightDistance) > 25 { readHeights(around: frame.distance) }
+        roads?.update(around: plane.point(frame.car.coordinate)) { [weak self] in self?.controller?.use($0) }
         var look = Look(distance: frame.distance, bearing: frame.car.bearing, presence: rig.carPresence, style: style,
-                        nudge: nudge, heights: heightsVersion, zoom: 0)
+                        nudge: nudge, heights: heightsVersion, zoom: 0, street: frame.street)
         attempt {
             if drawnCar != look {
                 drawnCar = look
@@ -105,6 +115,7 @@ final class MapScene {
         var nudge: Double
         var heights: Int
         var zoom: Double
+        var street: String
     }
 
     // MARK: Caméra
@@ -162,9 +173,9 @@ final class MapScene {
 
     private func drawCar(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) throws {
         // La hauteur change en douceur, sauf à l'arrêt où il n'y a plus d'image pour l'animer.
-        let height = heights.height(at: frame.distance)
+        let (height, isCovered) = roadLevel(under: frame)
         // Vu de derrière et d'en haut, un pont cache la voiture quand elle en ressort : on regarde donc un peu en arrière.
-        let lit = heights.isCovered(at: frame.distance - 8) ? 0.0 : 1.0
+        let lit = isCovered ? 0.0 : 1.0
         glow = drawnDistance == frame.distance ? lit : glow + (lit - glow) * 0.12
         carHeight = drawnDistance == frame.distance ? height : (carHeight ?? height) + (height - (carHeight ?? height)) * 0.15
         drawnDistance = frame.distance
@@ -176,7 +187,8 @@ final class MapScene {
         if let model = Self.model(for: frame.car, style: style, wheelAngle: wheels.angle, nudge: nudge) {
             try map.setSourceProperty(for: ID.car, property: "models", value: [ID.carModel: model])
         }
-        let street = path.step(at: frame.distance)?.street ?? ""
+        if path == nil { freeTrail.add(plane.point(frame.car.coordinate), height: carHeight ?? 0) }
+        let street = frame.street
         if drawnStreet != street {
             drawnStreet = street
             try map.updateLayer(withId: ID.sideStreets, type: SymbolLayer.self) { $0.filter = Self.sideStreets(except: street) }
@@ -185,19 +197,32 @@ final class MapScene {
         feature.properties = ["bearing": .number(frame.car.bearing),
                               "height": .number(carHeight ?? 0),
                               "glow": .number(0.45 * glow * rig.carPresence),
-                              "street": .string(street.isEmpty ? "" : register("street-\(street)") { MapBadges.street(street) })]
+                              "street": .string(street.isEmpty ? "" : register("street-\(street)") { MapBadges.street(StreetName.short(street)) })]
         map.updateGeoJSONSource(withId: ID.position, geoJSON: .feature(feature))
+    }
+
+    /// Hauteur de la route sous la voiture, et si une autre route passe au-dessus.
+    private func roadLevel(under frame: DriveEngine.Frame) -> (height: Double, isCovered: Bool) {
+        guard path == nil else { return (heights.height(at: frame.distance), heights.isCovered(at: frame.distance - 8)) }
+        // Sans itinéraire, on reste au niveau où l'on roulait déjà : on ne grimpe pas sur le pont qu'on croise.
+        let levels = surfaces.heights(at: plane.point(frame.car.coordinate)), now = carHeight ?? 0
+        guard let height = levels.min(by: { abs($0 - now) < abs($1 - now) }) else { return (now, false) }
+        return (height, height < (levels.last ?? height) - 0.5)
     }
 
     private func drawRoute(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) throws {
         // Sous la voiture, une petite ligne à part prend le relais : elle ne se voit pas à travers la carrosserie.
         let halfCar = style.model.length / 2 * Self.magnification(at: Double(map.cameraState.zoom)) * rig.carPresence
+        let reach = Self.trailLength * Self.magnification(at: Double(map.cameraState.zoom)) / Self.carMagnification
+        guard let path else {
+            let line = freeTrail.line(to: plane.point(frame.car.coordinate), gap: halfCar * 0.8, length: reach)
+            return drawLine(ID.trail, line?.points ?? [], from: line?.from ?? 0, to: line?.to ?? 0)
+        }
         let front = min((frame.distance + halfCar * 1.25) / path.length, 1)
         let back = max((frame.distance - halfCar * 0.8) / path.length, 0)
         try map.setLayerProperty(for: ID.routeLine, property: "line-trim-offset", value: [0, front])
 
         drawLine(ID.underCar, from: back * path.length, to: front * path.length)
-        let reach = Self.trailLength * Self.magnification(at: Double(map.cameraState.zoom)) / Self.carMagnification
         drawLine(ID.trail, from: back * path.length - reach, to: back * path.length)
 
         let ahead = arrows.filter { $0.start > frame.distance }
@@ -218,7 +243,7 @@ final class MapScene {
             drawnTurns = turns.count
             // Seulement les deux prochains virages, pour ne pas charger la carte.
             map.updateGeoJSONSource(withId: ID.turns, geoJSON: .featureCollection(FeatureCollection(features: turns.prefix(2).map { step in
-                var feature = Feature(geometry: .point(Point(path.plane.coordinate(path.point(at: step.distance)))))
+                var feature = Feature(geometry: .point(Point(plane.coordinate(path.point(at: step.distance)))))
                 feature.properties = ["image": .string(register("turn-\(step.label)") { MapBadges.turn(step.label) })]
                 return feature
             })))
@@ -227,16 +252,20 @@ final class MapScene {
 
     /// Morceau d'itinéraire redessiné à chaque image.
     private func drawLine(_ source: String, from start: Double, to end: Double) {
+        guard let path else { return }
         let a = max(start, 0), b = min(end, path.length)
-        guard b - a > 0.5 else {
+        let count = max(Int((b - a) / 2), 6)
+        let points = b - a > 0.5 ? (0...count).map { path.point(at: a + (b - a) * Double($0) / Double(count)) } : []
+        drawLine(source, points, from: heights.height(at: a), to: heights.height(at: b))
+    }
+
+    private func drawLine(_ source: String, _ points: [PlanePoint], from: Double, to: Double) {
+        guard points.count > 1 else {
             map.updateGeoJSONSource(withId: source, geoJSON: .featureCollection(FeatureCollection(features: [])))
             return
         }
-        let count = max(Int((b - a) / 2), 6)
-        var feature = Feature(geometry: .lineString(LineString((0...count).map {
-            path.plane.coordinate(path.point(at: a + (b - a) * Double($0) / Double(count)))
-        })))
-        feature.properties = ["from": .number(heights.height(at: a) + Self.clearance), "to": .number(heights.height(at: b) + Self.clearance)]
+        var feature = Feature(geometry: .lineString(LineString(points.map(plane.coordinate))))
+        feature.properties = ["from": .number(from + Self.clearance), "to": .number(to + Self.clearance)]
         map.updateGeoJSONSource(withId: source, geoJSON: .feature(feature))
     }
 
@@ -271,6 +300,7 @@ final class MapScene {
     func streetsDidLoad() {
         city?.dataDidLoad()
         ground?.dataDidLoad()
+        roads?.dataDidLoad()
     }
 
     #if DEBUG
@@ -295,16 +325,28 @@ final class MapScene {
         guard Date().timeIntervalSince(lastHeightQuery) > 1, map.sourceExists(withId: ID.detailedRoads) else { return }
         lastHeightQuery = Date()
         lastHeightDistance = distance
-        let options = SourceQueryOptions(sourceLayerIds: ["hd_road_polygon", "hd_road_elevation"], filter: ["all"])
+        let options = SourceQueryOptions(sourceLayerIds: ["hd_road_polygon", "hd_road_elevation"] + (path == nil ? ["hd_road_line"] : []), filter: ["all"])
         map.querySourceFeatures(for: ID.detailedRoads, options: options) { [weak self] result in
             guard let self, case .success(let found) = result, !found.isEmpty else { return }
-            let features = found.map(\.queriedFeature.feature), path = path, known = heights
+            let features = found.map(\.queriedFeature.feature), plane = plane, known = heights
+            guard let path else {
+                Task { [weak self] in
+                    let (surfaces, lanes) = await Task.detached(priority: .userInitiated) {
+                        (RoadSurfaces(features: features, plane: plane), LaneMap(features: features, plane: plane))
+                    }.value
+                    self?.surfaces = surfaces
+                    self?.controller?.use(lanes)
+                    self?.heightsVersion += 1
+                    self?.redraw()
+                }
+                return
+            }
             // Hors du fil d'affichage : ce calcul dure plus longtemps qu'une image.
             Task { [weak self] in
                 let heights = await Task.detached(priority: .userInitiated) {
                     var heights = known
                     heights.update(from: distance - 60, to: distance + 500, path: path,
-                                   surfaces: RoadSurfaces(features: features, plane: path.plane))
+                                   surfaces: RoadSurfaces(features: features, plane: plane))
                     return heights
                 }.value
                 guard let self else { return }
@@ -316,6 +358,7 @@ final class MapScene {
     }
 
     private func drawHeights(around distance: Double) throws {
+        guard let path else { return }
         let profile = heights.profile(from: distance - 120, to: min(distance + 500, path.length))
         let stops = profile.flatMap { [min($0.distance / path.length, 1), $0.height + Self.clearance] }
         guard stops != drawnProfile else { return }
@@ -354,6 +397,28 @@ final class MapScene {
 
     private func attempt(_ work: () throws -> Void) {
         do { try work() } catch { assertionFailure("Carte non mise à jour : \(error)") }
+    }
+}
+
+private extension LaneMap {
+    init(features: [Feature], plane: LocalPlane) {
+        self.init()
+        for feature in features {
+            func text(_ key: String) -> String { if case .string(let value)?? = feature.properties?[key] { value } else { "" } }
+            // Au niveau du sol seulement : les bandes d'un pont se mélangeraient à celles de la rue du dessous.
+            if case .number(let level)?? = feature.properties?["level"], level != 0 { continue }
+            switch feature.geometry {
+            case .lineString(let line) where ["lanes", "edge"].contains(text("class")):
+                lines.append(line.coordinates.map(plane.point))
+            case .multiLineString(let group) where ["lanes", "edge"].contains(text("class")):
+                lines += group.coordinates.map { $0.map(plane.point) }
+            case .polygon(let polygon) where text("class") == "road":
+                surfaces += polygon.coordinates.prefix(1).map { $0.map(plane.point) }
+            case .multiPolygon(let group) where text("class") == "road":
+                surfaces += group.polygons.compactMap { $0.coordinates.first?.map(plane.point) }
+            default: continue
+            }
+        }
     }
 }
 

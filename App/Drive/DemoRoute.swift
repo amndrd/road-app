@@ -22,8 +22,6 @@ enum DemoRoute: String, CaseIterable, Identifiable {
         }
     }
 
-    var showsTerrain: Bool { self == .mountain }
-
     /// Lieu de départ ; lancer avec « -route paris » pour en choisir un autre.
     static var initial: DemoRoute {
         UserDefaults.standard.string(forKey: "route").flatMap(DemoRoute.init) ?? .seattle

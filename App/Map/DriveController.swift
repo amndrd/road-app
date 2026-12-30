@@ -12,8 +12,10 @@ final class DriveController {
     /// Vrai si le bouton de recentrage a une utilité.
     private(set) var canRecenter = false
 
-    let route: DemoRoute
-    let path: RoutePath
+    let trip: Trip
+    /// Itinéraire à suivre ; absent en balade libre.
+    let path: RoutePath?
+    let plane: LocalPlane
     let arrows: [TurnArrow]
     let start: DriveEngine.Frame
     /// Voiture affichée ; la changer se voit tout de suite sur la carte.
@@ -23,21 +25,76 @@ final class DriveController {
     @ObservationIgnored weak var touches: MapTouches.TouchView?
     @ObservationIgnored private(set) var rig = CameraRig()
     @ObservationIgnored private var gesture = MapGesture()
-    @ObservationIgnored private let drive: SimulatedDrive
-    @ObservationIgnored private var engine: DriveEngine
+    @ObservationIgnored private var motion: Motion
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var isRigFrozen = false
+    @ObservationIgnored private lazy var gyroscope = Gyroscope()
+    /// Écart entre l'horloge de l'écran et celle du GPS.
+    @ObservationIgnored private var clockOffset = 0.0
+
+    /// Ce qui fait avancer la voiture : la simulation ou le GPS.
+    private enum Motion {
+        case demo(DriveEngine, SimulatedDrive)
+        case live(LiveDrive)
+
+        var frame: DriveEngine.Frame {
+            switch self {
+            case .demo(let engine, _): engine.frame
+            case .live(let drive): drive.frame
+            }
+        }
+
+        var isFinished: Bool { if case .demo(let engine, _) = self { engine.isFinished } else { false } }
+        var isSettled: Bool { if case .live(let drive) = self { drive.isSettled } else { false } }
+    }
+
+    var isLive: Bool { trip == .live }
 
     init?(route: DemoRoute, style: CarStyle) {
         guard let path = RoutePath.load(named: route.rawValue) else { return nil }
-        self.route = route
+        trip = .demo(route)
         self.style = style
         self.path = path
+        plane = path.plane
         arrows = path.steps.compactMap { TurnArrow(step: $0, path: path) }
-        drive = SimulatedDrive(path: path)
-        engine = DriveEngine(drive: drive)
+        let drive = SimulatedDrive(path: path), engine = DriveEngine(drive: drive)
+        motion = .demo(engine, drive)
         start = engine.frame
+    }
+
+    /// Balade libre, à partir de la première position reçue.
+    init(live reading: GPSReading, style: CarStyle) {
+        let drive = LiveDrive(start: reading)
+        trip = .live
+        self.style = style
+        path = nil
+        plane = drive.plane
+        arrows = []
+        motion = .live(drive)
+        start = drive.frame
+        play()
+    }
+
+    // MARK: Position réelle
+
+    func receive(_ reading: GPSReading) {
+        guard case .live(var drive) = motion else { return }
+        drive.receive(reading)
+        motion = .live(drive)
+        startLink()
+    }
+
+    func use(_ roads: RoadNetwork) {
+        guard case .live(var drive) = motion else { return }
+        drive.roads = roads
+        motion = .live(drive)
+    }
+
+    func use(_ lanes: LaneMap) {
+        guard case .live(var drive) = motion else { return }
+        drive.lanes = lanes
+        motion = .live(drive)
     }
 
     // MARK: Trajet
@@ -46,22 +103,29 @@ final class DriveController {
 
     func play() {
         guard !isPlaying else { return }
-        if engine.isFinished { engine = DriveEngine(drive: drive) }
+        if case .demo(let engine, let drive) = motion, engine.isFinished { motion = .demo(DriveEngine(drive: drive), drive) }
         isPlaying = true
+        if isLive { gyroscope.start() }
         // On repart avec la voiture, même après avoir exploré la carte.
         if !isFollowing { recenter() }
         UIApplication.shared.isIdleTimerDisabled = true
         startLink()
     }
 
+    /// Une vraie voiture ne se met pas en pause : seule la démo s'arrête.
     func pause() {
+        if !isLive { halt() }
+    }
+
+    private func halt() {
         isPlaying = false
+        if isLive { gyroscope.stop() }
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
     /// Arrêt complet, quand on quitte l'écran ou qu'on change de lieu.
     func stop() {
-        pause()
+        halt()
         link?.invalidate()
         link = nil
     }
@@ -111,7 +175,7 @@ final class DriveController {
     func recenter() {
         guard let view = scene?.currentView else { return }
         gesture.stop()
-        rig.recenter(from: view, to: engine.frame.car.coordinate)
+        rig.recenter(from: view, to: motion.frame.car.coordinate)
         isFollowing = true
         updateRecenter()
         startLink()
@@ -126,8 +190,8 @@ final class DriveController {
     }
 
     func refresh() {
-        scene?.draw(engine.frame, rig: rig, style: style)
-        if isFollowing { scene?.follow(engine.frame, rig: rig) }
+        scene?.draw(motion.frame, rig: rig, style: style)
+        if isFollowing { scene?.follow(motion.frame, rig: rig) }
     }
 
     // MARK: Animation
@@ -135,6 +199,7 @@ final class DriveController {
     private func startLink() {
         guard link == nil else { return }
         lastTimestamp = nil
+        clockOffset = Date().timeIntervalSinceReferenceDate - CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = .init(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
@@ -145,7 +210,7 @@ final class DriveController {
         // Au retour d'arrière-plan, l'écart peut être énorme : on ne saute pas dans le trajet.
         let dt = min(link.targetTimestamp - (lastTimestamp ?? link.timestamp), 0.1)
         lastTimestamp = link.targetTimestamp
-        if isPlaying { engine.advance(by: dt) }
+        if isPlaying { advance(by: dt, to: link.targetTimestamp + clockOffset) }
         // Après une image en retard, la caméra reprend où elle en était au lieu de sauter.
         let cameraStep = min(dt, 1.0 / 30)
         if let step = gesture.advance(to: touches?.fingers ?? [], by: cameraStep) { apply(step) }
@@ -153,10 +218,22 @@ final class DriveController {
         if !isFollowing, rig.isMoving { scene?.lean(towards: is3D ? CameraRig.drivePitch : 0, by: cameraStep) }
         if !isRigFrozen { rig.advance(by: cameraStep) }
         refresh()
-        if engine.isFinished { pause() }
-        if !isPlaying && !rig.isMoving && !gesture.isActive {
+        if motion.isFinished { halt() }
+        if !isPlaying || motion.isSettled, !rig.isMoving, !gesture.isActive {
             link.invalidate()
             self.link = nil
+        }
+    }
+
+    private func advance(by dt: TimeInterval, to now: TimeInterval) {
+        switch motion {
+        case .demo(var engine, let drive):
+            engine.advance(by: dt)
+            motion = .demo(engine, drive)
+        case .live(var drive):
+            if let rate = gyroscope.rate { drive.turn(rate: rate) }
+            drive.advance(to: now)
+            motion = .live(drive)
         }
     }
 
@@ -164,7 +241,8 @@ final class DriveController {
     @ObservationIgnored let audit = CityAudit()
 
     func skip(_ seconds: TimeInterval) {
-        for _ in 0..<Int(max(seconds, 0) * 10) { engine.advance(by: 0.1) }
+        guard !isLive else { return }
+        for _ in 0..<Int(max(seconds, 0) * 10) { advance(by: 0.1, to: 0) }
         refresh()
     }
 

@@ -2,7 +2,8 @@ import SwiftUI
 
 struct DriveScreen: View {
     let controller: DriveController
-    @Binding var route: DemoRoute
+    @Binding var trip: Trip
+    let location: LocationSource
     let garage: Garage
 
     @State private var isGarageOpen = false
@@ -12,7 +13,8 @@ struct DriveScreen: View {
             .overlay { MapTouches(controller: controller).ignoresSafeArea() }
             .overlay(alignment: .bottomTrailing) { cameraButtons }
             .overlay(alignment: .bottomLeading) { leadingButtons }
-            .overlay(alignment: .bottom) { playButton }
+            .overlay(alignment: .bottom) { if !controller.isLive { playButton } }
+            .overlay(alignment: .top) { if controller.isLive { LocationNotice(status: location.status) } }
             .preferredColorScheme(.dark)
             .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
             .onChange(of: garage.style) { _, style in controller.style = style }
@@ -70,14 +72,8 @@ struct DriveScreen: View {
     }
 
     private var placeMenu: some View {
-        Menu {
-            Picker("Lieu", selection: $route) {
-                ForEach(DemoRoute.allCases) { Text($0.title).tag($0) }
-            }
-        } label: {
-            Image(systemName: "map.fill").modifier(RoundControl())
-        }
-        .accessibilityLabel("Changer de lieu")
+        TripMenu(trip: $trip) { Image(systemName: controller.isLive ? "location.north.fill" : "map.fill").modifier(RoundControl()) }
+            .accessibilityLabel("Changer de lieu")
     }
 
     private var playButton: some View {
