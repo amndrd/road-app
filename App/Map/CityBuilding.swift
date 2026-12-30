@@ -11,6 +11,8 @@ struct CityBuilding {
     var shape: [[[PlanePoint]]]
     /// La même, en contours simples : une forme par morceau, sans cour intérieure.
     var pieces: [Piece]
+    /// Donnée par `Neighbourhood`, une fois les voisins connus.
+    var style: BuildingStyle?
 
     struct Piece {
         var outline: [PlanePoint]
@@ -37,7 +39,10 @@ struct CityBuilding {
     func merging(_ other: CityBuilding) -> CityBuilding {
         if abs(other.area - area) < area * 0.02, (other.center - center).length < 0.5 {
             // De loin, la carte simplifie les contours : on garde le plus précis.
-            return other.corners > corners ? other : self
+            guard other.corners > corners else { return self }
+            var precise = other
+            precise.style = style
+            return precise
         }
         guard let whole = CityBuilding(id: id, height: height, base: base, type: type, polygons: shape + other.shape),
               whole.area > area * 1.02 else { return self }
@@ -83,6 +88,14 @@ struct CityBuilding {
     /// Deux façades voisines de même hauteur scintilleraient là où elles se touchent.
     var facadeHeight: Double { height + Self.skin + Double(pick(8, salt: 4)) * 0.02 }
 
+    /// Mapbox ouvre en vitrine le rez-de-chaussée de toute façade qui part du sol.
+    /// Un peu plus haut, il dessine de vrais murs : on ne garde la vitrine que pour les commerces.
+    var facadeBase: Double { base > 0 || hasShop || !hasWindows ? base : Self.plinth }
+
+    static let plinth = 0.6
+
+    var hasWindows: Bool { height - base > 3.5 && design != .shed }
+
     /// Hauteur du plus haut immeuble derrière chaque mur.
     static func wallHeights(_ buildings: some Collection<CityBuilding>) -> [WallKey: Double] {
         var heights: [WallKey: Double] = [:]
@@ -109,51 +122,54 @@ struct CityBuilding {
 
     // MARK: Dessin
 
-    enum Design: String, CaseIterable { case house, old, homes, office, tower, hall, civic }
+    enum Design: String, CaseIterable {
+        /// Villa isolée, maison en rangée, maison de ville étroite, annexe ou garage.
+        case house, row, townhouse, shed
+        /// Immeuble ancien accolé, résidence, bureaux.
+        case old, homes, office, tower, hall, civic
+    }
 
     /// Tirage stable : un bâtiment garde toujours le même dessin.
-    func pick(_ count: Int, salt: UInt64) -> Int {
+    func pick(_ count: Int, salt: UInt64) -> Int { Self.pick(count, salt: salt, from: id) }
+
+    private static func pick(_ count: Int, salt: UInt64, from id: Double) -> Int {
         var x = UInt64(abs(id)) &+ salt &* 0x9E37_79B9_7F4A_7C15
         x = (x ^ (x >> 30)) &* 0xBF58_476D_1CE4_E5B9
         x = (x ^ (x >> 27)) &* 0x94D0_49BB_1331_11EB
         return Int((x ^ (x >> 31)) % UInt64(count))
     }
 
-    var design: Design {
-        switch type {
-        case "church", "cathedral", "chapel", "mosque", "synagogue", "temple", "school", "university", "college",
-             "public", "government", "civic", "museum", "train_station", "hospital":
-            return .civic
-        case "industrial", "warehouse", "hangar", "garage", "garages", "parking":
-            return .hall
-        case "supermarket" where height < 14, "retail" where height < 14:
-            return .hall
-        case "house", "detached", "terrace", "semidetached_house", "farm", "cabin":
-            return .house
-        default: break
-        }
-        if height > 60 { return .tower }
-        if height < 10 { return area < 260 ? .house : .hall }
-        if type == "office" || type == "commercial" || type == "hotel" { return .office }
-        if height > 32 { return pick(3, salt: 1) == 0 ? .homes : .office }
-        if area > 1400 { return pick(2, salt: 1) == 0 ? .homes : .office }
-        return pick(3, salt: 1) == 0 ? .homes : .old
-    }
+    var design: Design { style?.design ?? guessedDesign(party: nil, isLively: false) }
+
+    var hasShop: Bool { style?.hasShop ?? false }
+
+    /// Le même tirage pour toute une rangée.
+    private func pickForRow(_ count: Int, salt: UInt64) -> Int { Self.pick(count, salt: salt, from: style?.row ?? id) }
+
+    /// Les toits d'une rangée ont tous la même teinte ; les murs gardent chacun la leur.
+    var roofTint: Int { style?.party == nil ? tint : pickForRow(4, salt: 5) }
 
     var roof: String {
         guard pieces.count == 1, pieces[0].outline.count <= 8 else { return "flat" }
         switch design {
         case .house: return ["gabled", "hipped", "gabled"][pick(3, salt: 2)]
-        case .old where area < 500: return ["mansard", "hipped", "parapet", "gabled"][pick(4, salt: 2)]
+        case .row: return "gabled"
+        // Seule de son rang, une maison étroite aurait un pignon pointu face à la rue.
+        case .townhouse: return facesStreet ? "parapet" : "gabled"
+        case .shed: return "flat"
+        case .old where area < 500: return ["mansard", "parapet"][pickForRow(2, salt: 2)]
         case .civic where area < 900: return "hipped"
         default: return "parapet"
         }
     }
 
+    /// Maison en rangée : son toit continue celui de ses voisines.
+    var wantsSharedRoof: Bool { design == .row || design == .townhouse }
+
     var hasFlatRoof: Bool { roof == "flat" || roof == "parapet" }
 
     var floors: Double {
-        let floor = switch design { case .house: 3.0; case .old: 3.8; case .homes: 3.2; case .office: 4.0; case .tower: 5.5; case .hall: 6.0; case .civic: 5.5 }
+        let floor = switch design { case .house, .row, .shed: 2.8; case .townhouse: 3.6; case .old: 3.8; case .homes: 3.2; case .office: 4.0; case .tower: 5.5; case .hall: 6.0; case .civic: 5.5 }
         return max(((height - base) / floor).rounded(), 1)
     }
 
@@ -208,6 +224,16 @@ enum Outline {
             if (a.y > p.y) != (b.y > p.y), p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) { inside.toggle() }
         }
         return inside
+    }
+
+    /// Distance au contour, nulle à l'intérieur.
+    static func distance(_ p: PlanePoint, _ ring: [PlanePoint]) -> Double {
+        if contains(p, ring) { return 0 }
+        return ring.indices.reduce(.infinity) { best, i in
+            let a = ring[i], side = ring[(i + 1) % ring.count] - a, square = side.x * side.x + side.y * side.y
+            let t = square < 1e-9 ? 0 : min(max(((p.x - a.x) * side.x + (p.y - a.y) * side.y) / square, 0), 1)
+            return min(best, (p - (a + side * t)).length)
+        }
     }
 
     /// Réunit des formes qui se chevauchent ou se touchent.
@@ -295,6 +321,13 @@ enum Outline {
             low = PlanePoint(x: points.map(\.x).min() ?? 0, y: points.map(\.y).min() ?? 0)
             high = PlanePoint(x: points.map(\.x).max() ?? 0, y: points.map(\.y).max() ?? 0)
         }
+
+        func widened(by margin: Double) -> Box {
+            let step = PlanePoint(x: margin, y: margin)
+            return Box(low: low - step, high: high + step)
+        }
+
+        func contains(_ p: PlanePoint) -> Bool { low.x...high.x ~= p.x && low.y...high.y ~= p.y }
 
         func contains(_ other: Box) -> Bool {
             other.low.x >= low.x && other.high.x <= high.x && other.low.y >= low.y && other.high.y <= high.y

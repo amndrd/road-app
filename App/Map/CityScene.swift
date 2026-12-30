@@ -175,18 +175,22 @@ final class CityScene {
             isPrecise || known[id].map { ($0.center - place).length > 900 } ?? false
         }.map { Int($0.key) }
         Task { [weak self] in
-            var found: [QueriedSourceFeature] = []
+            var found: [QueriedSourceFeature] = [], shops: [QueriedSourceFeature] = []
             if mustRead {
                 for part in 0..<parts {
                     await found += self?.readBuildings(part: part, of: parts, except: skipped) ?? []
                     try? await Task.sleep(for: .milliseconds(25))
                 }
+                shops = await self?.readShops() ?? []
             }
             // Hors du fil d'affichage, pour ne pas faire saccader la conduite.
-            let (buildings, complete, changes) = await Task.detached(priority: .userInitiated) { [found] in
+            let (buildings, complete, changes) = await Task.detached(priority: .userInitiated) { [found, shops] in
                 // Un immeuble à cheval sur deux morceaux de carte s'agrandit quand le second arrive.
                 let read = CityBuilding.read(found.map(\.queriedFeature.feature), plane: plane)
-                let buildings = known.merging(read) { $0.merging($1) }
+                let places = shops.compactMap { shop -> PlanePoint? in
+                    if case .point(let point)? = shop.queriedFeature.feature.geometry { plane.point(point.coordinates) } else { nil }
+                }
+                let buildings = Neighbourhood.styled(known.merging(read) { $0.merging($1) }, shops: places)
                 // Au bord d'un morceau de carte, un immeuble peut être coupé : ceux-là restent à relire.
                 var seen = settled
                 for id in read.keys {
@@ -217,6 +221,15 @@ final class CityScene {
         }
     }
 
+    /// Magasins, cafés et restaurants : seuls leurs immeubles ont un rez-de-chaussée vitré.
+    private func readShops() async -> [QueriedSourceFeature] {
+        let kinds = ["store_like", "food_and_drink", "food_and_drink_stores"]
+        let options = SourceQueryOptions(sourceLayerIds: ["poi_label"], filter: ["match", ["get", "class"], kinds, true, false] as [Any])
+        return await withCheckedContinuation { done in
+            map.querySourceFeatures(for: "streets", options: options) { done.resume(returning: (try? $0.get()) ?? []) }
+        }
+    }
+
     private func show(_ changes: [(CityTile, [Double: CityBuilding], [Feature])]) async {
         for (tile, buildings, features) in changes where tiles[tile] != nil {
             tiles[tile] = buildings
@@ -234,15 +247,25 @@ final class CityScene {
         let shortest = 4.0, box = tile.box(in: plane)
         let shared = CityBuilding.sharedWalls(buildings), neighbours = CityBuilding.wallHeights(buildings)
         var all: [Feature] = []
+        let roofs = SharedRoof.over(buildings).filter { box.contains(.init(around: $0.outline).widened(by: 1)) }
+        let covered = Set(roofs.flatMap(\.members))
+        for roof in roofs {
+            let ring = roof.outline.map(plane.coordinate)
+            var top = Feature(geometry: .polygon(Polygon([ring + [ring[0]]])))
+            top.properties = ["source_id": .number(-(roof.members.min() ?? 0)), "height": .number(roof.height), "min_height": .number(roof.base),
+                              "facade": false, "roof": "gabled", "design": "row", "floors": 1,
+                              "tint": .number(Double(roof.tint)), "roof_tint": .number(Double(roof.tint))]
+            all.append(top)
+        }
         for building in buildings {
             // La carte refuse les immeubles qui débordent de leur carré : chaque carré en dessine sa part.
             let skins = building.pieces.map { building.wrapped($0, neighbours: neighbours) }
             let isWhole = box.contains(.init(around: skins.flatMap(\.outline)))
-            let common: JSONObject = ["source_id": .number(building.id), "height": .number(building.facadeHeight), "min_height": .number(building.base)]
-            let look: JSONObject = ["facade": .boolean(building.height - building.base > 3.5),
-                                    "roof": .string(isWhole ? building.roof : "flat"), "design": .string(building.design.rawValue),
+            let common: JSONObject = ["source_id": .number(building.id), "height": .number(building.facadeHeight), "min_height": .number(building.facadeBase)]
+            let look: JSONObject = ["facade": .boolean(building.hasWindows),
+                                    "roof": .string(isWhole && !covered.contains(building.id) ? building.roof : "flat"), "design": .string(building.design.rawValue),
                                     "floors": .number(building.floors),
-                                    "tint": .number(Double(building.tint))]
+                                    "tint": .number(Double(building.tint)), "roof_tint": .number(Double(building.roofTint))]
             for (piece, skin) in zip(building.pieces, skins) {
                 let outline = isWhole ? skin.outline : Outline.clipped(skin.outline, to: box)
                 guard outline.count > 2, Outline.area(outline) > 0.5 else { continue }
@@ -252,7 +275,7 @@ final class CityScene {
                 body.properties = common.merging(look) { a, _ in a }
                 all.append(body)
                 // Mapbox ne perce des fenêtres que dans les murs décrits ainsi, un par un.
-                for (wall, original) in zip(skin.walls, piece.walls) where !shared.contains(.init(original)) {
+                for (wall, original) in zip(skin.walls, piece.walls) where building.hasWindows && !shared.contains(.init(original)) {
                     guard let wall = isWhole ? wall : Outline.clipped(wall, to: box), (wall.1 - wall.0).length > shortest else { continue }
                     var line = Feature(geometry: .lineString(LineString([plane.coordinate(wall.0), plane.coordinate(wall.1)])))
                     line.identifier = .number(building.id)
@@ -285,7 +308,7 @@ final class CityScene {
         ["match", ["get", "building-part"],
          "window", StyleColor(MapTheme.window).rawValue,
          "door", StyleColor(MapTheme.door).rawValue,
-         "roof", byTint(colors.map(\.1)),
+         "roof", byTint(colors.map(\.1), of: "roof_tint"),
          byTint(colors.map(\.0))]
     }
 
@@ -297,8 +320,8 @@ final class CityScene {
          StyleColor(MapTheme.landmark).rawValue]
     }
 
-    private static func byTint(_ values: [String]) -> [Any] {
-        ["match", ["get", "tint"]] + values.dropLast().enumerated().flatMap { [$0.offset, $0.element] as [Any] } + [values.last!]
+    private static func byTint(_ values: [String], of property: String = "tint") -> [Any] {
+        ["match", ["get", property]] + values.dropLast().enumerated().flatMap { [$0.offset, $0.element] as [Any] } + [values.last!]
     }
 
     private static func byDesign(_ value: (CityBuilding.Design) -> Any) -> [Any] {
@@ -315,11 +338,13 @@ final class CityScene {
             "building-base": ["get", "min_height"],
             "building-facade-floors": ["get", "floors"],
             "building-facade-unit-width": byDesign {
-                switch $0 { case .house: 4.2; case .old: 3.2; case .homes: 4.6; case .office: 6.0; case .tower: 5.0; case .hall: 9.0; case .civic: 5.0 }
+                switch $0 { case .house: 4.0; case .row, .shed: 3.0; case .townhouse: 2.8; case .old: 3.2; case .homes: 4.6; case .office: 6.0; case .tower: 5.0; case .hall: 9.0; case .civic: 5.0 }
             },
             "building-facade-window": byDesign { design -> Any in
                 let size: [Double] = switch design {
                 case .house: [0.36, 0.44]
+                case .row, .shed: [0.42, 0.46]
+                case .townhouse: [0.4, 0.6]
                 case .old: [0.42, 0.66]
                 case .homes: [0.62, 0.48]
                 case .office: [0.9, 0.56]

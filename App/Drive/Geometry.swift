@@ -11,6 +11,9 @@ struct PlanePoint: Equatable {
 
     var length: Double { hypot(x, y) }
 
+    /// La direction perpendiculaire.
+    var turned: Self { .init(x: -y, y: x) }
+
     /// Cap en degrés, 0 = nord, sens horaire.
     var bearing: Double { Angle.normalized(atan2(x, y) * 180 / .pi) }
 
