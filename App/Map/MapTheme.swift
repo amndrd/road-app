@@ -23,6 +23,8 @@ enum MapTheme {
     static let volumes = [0x807EB6, 0x758FB2, 0x6A91A4, 0x857EAD].map { UIColor(hex: $0) }
     static let paving = UIColor(hex: 0x37446F)
     static let plaza = UIColor(hex: 0x465688)
+    static let street = UIColor(hex: 0x6784C2)
+    static let parking = UIColor(hex: 0x4E639B)
     static let path = UIColor(hex: 0x5B7FA0)
     static let lawn = UIColor(hex: 0x0F6A72)
     static let grass = UIColor(hex: 0x127173)

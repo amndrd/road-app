@@ -36,6 +36,7 @@ final class MapScene {
     private var city: CityScene?
     private var ground: GroundScene?
     private var water: WaterScene?
+    private var streets: StreetScene?
     /// Absent en balade libre.
     private let path: RoutePath?
     private let plane: LocalPlane
@@ -79,6 +80,8 @@ final class MapScene {
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
         attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
         attempt { ground = try GroundScene(map: map, plane: plane) }
+        attempt { streets = try StreetScene(map: map, plane: plane) }
+        streets?.onKerbs = { [weak self] in self?.controller?.use($0) }
         attempt { water = try WaterScene(map: map) }
         attempt { city = try CityScene(map: map, plane: plane) }
     }
@@ -125,6 +128,7 @@ final class MapScene {
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
         ground?.update()
+        streets?.update { [city] in city?.buildings ?? [] }
         water?.update()
     }
 
@@ -300,6 +304,7 @@ final class MapScene {
     func streetsDidLoad() {
         city?.dataDidLoad()
         ground?.dataDidLoad()
+        streets?.dataDidLoad()
         roads?.dataDidLoad()
     }
 
@@ -335,6 +340,7 @@ final class MapScene {
                         (RoadSurfaces(features: features, plane: plane), LaneMap(features: features, plane: plane))
                     }.value
                     self?.surfaces = surfaces
+                    self?.streets?.detailed = surfaces
                     self?.controller?.use(lanes)
                     self?.heightsVersion += 1
                     self?.redraw()
@@ -343,14 +349,15 @@ final class MapScene {
             }
             // Hors du fil d'affichage : ce calcul dure plus longtemps qu'une image.
             Task { [weak self] in
-                let heights = await Task.detached(priority: .userInitiated) {
+                let (heights, surfaces) = await Task.detached(priority: .userInitiated) {
                     var heights = known
-                    heights.update(from: distance - 60, to: distance + 500, path: path,
-                                   surfaces: RoadSurfaces(features: features, plane: plane))
-                    return heights
+                    let surfaces = RoadSurfaces(features: features, plane: plane)
+                    heights.update(from: distance - 60, to: distance + 500, path: path, surfaces: surfaces)
+                    return (heights, surfaces)
                 }.value
                 guard let self else { return }
                 self.heights = heights
+                streets?.detailed = surfaces
                 heightsVersion += 1
                 attempt { try self.drawHeights(around: distance) }
             }
