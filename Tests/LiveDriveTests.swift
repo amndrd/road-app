@@ -214,6 +214,117 @@ final class LiveDriveTests: XCTestCase {
         XCTAssertEqual(drive.frame.car.bearing, 90, accuracy: 0.01)
     }
 
+    // MARK: Garée
+
+    private struct Walk { var drive: LiveDrive, clock: Double, seed = Noise() }
+
+    /// Se déplace à `speed` vers `bearing` pendant `seconds`, avec un GPS qui flotte de `drift` mètres.
+    private func go(_ walk: inout Walk, from p: inout PlanePoint, bearing: Double, speed: Double, seconds: Int, accuracy: Double = 5,
+                    drift: Double = 2, activity: LiveDrive.Activity? = nil) {
+        let plane = LocalPlane(origin: home)
+        for _ in 0..<seconds {
+            walk.clock += 1
+            p = p + PlanePoint.direction(bearing: bearing) * speed
+            walk.drive.sense(activity)
+            walk.drive.receive(reading(plane, p.x + walk.seed.next(drift), p.y + walk.seed.next(drift), at: walk.clock, accuracy: accuracy,
+                                       course: speed > 1 ? bearing : nil, speed: max(speed + walk.seed.next(0.3), 0)))
+            for image in 0..<60 { walk.drive.turn(rate: speed < 3 ? walk.seed.next(80) : 0); walk.drive.advance(to: walk.clock + Double(image) / 60) }
+        }
+    }
+
+    private func parkedOnTheStreet() -> (Walk, PlanePoint) {
+        let plane = LocalPlane(origin: home)
+        var walk = Walk(drive: LiveDrive(start: reading(plane, 0, 0, at: 0, speed: 0)), clock: 0), p = PlanePoint(x: 0, y: 0)
+        walk.drive.roads.roads = [road("Rue", (-900, 0), (900, 0))]
+        go(&walk, from: &p, bearing: 90, speed: 10, seconds: 15)
+        go(&walk, from: &p, bearing: 90, speed: 0, seconds: 10)
+        return (walk, p)
+    }
+
+    /// On descend, on entre chez soi, on marche dans la maison : la voiture ne bouge plus, même sans savoir qu'on marche.
+    func testTheCarStaysParkedWhileWeWalkAway() {
+        for activity in [LiveDrive.Activity.onFoot, nil] {
+            var (walk, p) = parkedOnTheStreet()
+            let before = walk.drive.frame.car, spot = walk.drive.plane.point(before.coordinate)
+            XCTAssertEqual(spot.y, -1.5, accuracy: 1)
+            go(&walk, from: &p, bearing: 0, speed: 1.5, seconds: 120, activity: activity)
+            go(&walk, from: &p, bearing: 200, speed: 0.4, seconds: 60, accuracy: 25, drift: 15)
+            XCTAssertEqual((walk.drive.plane.point(walk.drive.frame.car.coordinate) - spot).length, 0, accuracy: 0.01)
+            XCTAssertEqual(walk.drive.frame.car.bearing, before.bearing, accuracy: 0.01)
+            XCTAssertTrue(walk.drive.isParked)
+        }
+    }
+
+    /// L'app s'ouvre à la maison : la voiture attend dans la rue, droite, quoi que fasse le GPS.
+    func testOpeningTheAppAtHomeDoesNotMoveTheCar() {
+        let plane = LocalPlane(origin: home)
+        var walk = Walk(drive: LiveDrive(start: reading(plane, 0, 12, at: 0, accuracy: 12, course: nil, speed: 0)), clock: 0), p = PlanePoint(x: 0, y: 12)
+        walk.drive.roads.roads = [.init(name: "Rue", isOneWay: true, isMinor: false, points: [.init(x: -900, y: -12), .init(x: 900, y: -12)])]
+        go(&walk, from: &p, bearing: 0, speed: 1.6, seconds: 20, accuracy: 15, drift: 8)
+        go(&walk, from: &p, bearing: 180, speed: 1.6, seconds: 20, accuracy: 15, drift: 8)
+        XCTAssertEqual(walk.drive.plane.point(walk.drive.frame.car.coordinate).y, -12, accuracy: 0.5)
+        XCTAssertEqual(walk.drive.frame.car.bearing, 90, accuracy: 0.5)
+    }
+
+    /// Un bâtiment profond, à 90 m de la rue, alors qu'on marche en travers : la voiture est quand même dans la rue, dans le bon sens.
+    func testOpeningDeepInsideABuildingPutsTheCarOnTheStreet() {
+        let plane = LocalPlane(origin: home)
+        var drive = LiveDrive(start: reading(plane, 0, 0, at: 0, accuracy: 5, course: 0, speed: 1.2))
+        drive.roads.roads = [.init(name: "Rue", isOneWay: true, isMinor: false, points: [.init(x: 900, y: -90), .init(x: -900, y: -90)])]
+        for image in 0..<60 { drive.advance(to: Double(image) / 60) }
+        XCTAssertEqual(plane.point(drive.frame.car.coordinate).y, -90, accuracy: 0.1)
+        XCTAssertEqual(drive.frame.car.bearing, 270, accuracy: 0.1)
+    }
+
+    /// La carte donne d'abord un tracé grossier, puis le vrai ; et un passage privé sous un immeuble n'est pas une rue.
+    func testAWaitingCarFollowsBetterRoadData() {
+        let plane = LocalPlane(origin: home)
+        var drive = LiveDrive(start: reading(plane, 0, 0, at: 0, course: nil, speed: 0)), clock = 0.0
+        func wait() { for _ in 0..<60 { clock += 1.0 / 60; drive.advance(to: clock) } }
+        drive.roads.roads = [road("Autre", (-900, 15), (900, 15))]
+        wait()
+        drive.roads.roads = [road("Autre", (-900, 60), (900, 60)), road("Rue", (-20, -900), (-20, 900)),
+                             .init(name: "", isOneWay: false, isMinor: true, points: [.init(x: 5, y: -50), .init(x: 5, y: 50)])]
+        wait()
+        XCTAssertEqual(plane.point(drive.frame.car.coordinate).x, -20, accuracy: 2)
+        XCTAssertEqual(drive.frame.street, "Rue")
+    }
+
+    /// Garée, elle se range contre le trottoir ; à un simple feu rouge, elle reste dans sa voie.
+    func testAParkedCarPullsOverToTheKerb() {
+        var (walk, p) = parkedOnTheStreet()
+        let plane = LocalPlane(origin: home)
+        walk.drive.kerbs = [.init(points: [.init(x: -900, y: 0), .init(x: 900, y: 0)], offset: 3.7)]
+        go(&walk, from: &p, bearing: 90, speed: 0, seconds: 20)
+        XCTAssertFalse(walk.drive.isParked)
+        XCTAssertEqual(plane.point(walk.drive.frame.car.coordinate).y, -1.5, accuracy: 1)
+        go(&walk, from: &p, bearing: 0, speed: 1.4, seconds: 10, activity: .onFoot)
+        XCTAssertEqual(plane.point(walk.drive.frame.car.coordinate).y, -3.7, accuracy: 0.1)
+        XCTAssertTrue(walk.drive.isSettled)
+    }
+
+    func testDrivingOffAgainMovesTheCar() {
+        var (walk, p) = parkedOnTheStreet()
+        go(&walk, from: &p, bearing: 0, speed: 1.4, seconds: 20, activity: .onFoot)
+        go(&walk, from: &p, bearing: 180, speed: 1.4, seconds: 20, activity: .onFoot)
+        go(&walk, from: &p, bearing: 90, speed: 9, seconds: 8)
+        XCTAssertFalse(walk.drive.isParked)
+        XCTAssertEqual(LocalPlane(origin: home).point(walk.drive.frame.car.coordinate).x, p.x + 9, accuracy: 6)
+    }
+
+    /// Une cour de ferme à 60 m de la route : la voiture y entre, s'y gare et y reste.
+    func testTheCarCanLeaveTheRoad() {
+        var (walk, p) = parkedOnTheStreet()
+        go(&walk, from: &p, bearing: 90, speed: 8, seconds: 10)
+        go(&walk, from: &p, bearing: 0, speed: 5, seconds: 12)
+        go(&walk, from: &p, bearing: 90, speed: 4, seconds: 6)
+        go(&walk, from: &p, bearing: 90, speed: 0, seconds: 5)
+        let plane = LocalPlane(origin: home), spot = plane.point(walk.drive.frame.car.coordinate)
+        XCTAssertEqual((spot - p).length, 0, accuracy: 7)
+        go(&walk, from: &p, bearing: 180, speed: 1.4, seconds: 60, activity: .onFoot)
+        XCTAssertEqual((plane.point(walk.drive.frame.car.coordinate) - spot).length, 0, accuracy: 0.01)
+    }
+
     // MARK: Bandes
 
     /// Rue vers le nord : deux bandes en face, une ligne centrale, puis deux bandes dans notre sens.

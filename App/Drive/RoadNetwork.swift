@@ -34,8 +34,9 @@ struct RoadNetwork {
     }
 
     /// La rue la plus plausible : proche, dans le sens de la marche, et de préférence celle où l'on était déjà.
-    func match(_ p: PlanePoint, course: Double, isCourseKnown: Bool, accuracy: Double, previous: Match?) -> Match? {
-        let reach = min(max(accuracy * 1.2, 18), 40)
+    /// `farthest` : en cherchant loin où la voiture est garée, on évite aussi les accès privés, qui passent parfois sous un immeuble.
+    func match(_ p: PlanePoint, course: Double, isCourseKnown: Bool, accuracy: Double, previous: Match?, farthest: Double = 40) -> Match? {
+        let reach = min(max(accuracy * 1.2, 18), farthest)
         var best: (score: Double, match: Match)?
         for road in roads {
             for (a, b) in zip(road.points, road.points.dropFirst()) {
@@ -48,7 +49,8 @@ struct RoadNetwork {
                 guard gap < reach else { continue }
 
                 var bearing = ab.bearing, score = gap
-                if abs(Angle.delta(from: course, to: bearing)) > 90 {
+                // Une voiture garée dont on ignore le sens est dans celui de la circulation.
+                if abs(Angle.delta(from: course, to: bearing)) > 90, isCourseKnown || !road.isOneWay {
                     bearing = Angle.normalized(bearing + 180)
                     if road.isOneWay, isCourseKnown { score += 15 }
                 }
@@ -57,7 +59,7 @@ struct RoadNetwork {
                     guard turn < 60 else { continue }
                     score += turn / 3
                 }
-                if road.isMinor { score += 6 }
+                if road.isMinor { score += farthest > 40 ? 60 : 6 }
                 if road.name.isEmpty { score += 3 }
                 // Deux rues parallèles portent souvent le même nom : c'est la continuité qui compte.
                 if let previous, (point - previous.point).length < 3, turn < 30 { score -= 4 }

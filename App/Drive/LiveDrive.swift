@@ -13,7 +13,8 @@ struct LiveDrive {
 
     let plane: LocalPlane
     private(set) var frame: DriveEngine.Frame
-    var roads = RoadNetwork() { didSet { nearby = nil } }
+    var roads = RoadNetwork() { didSet { (nearby, hasNewRoads) = (nil, true) } }
+    private var hasNewRoads = false
     var lanes = LaneMap() { didSet { lanePlace = nil } }
 
     // Estimation libre : là où la voiture se trouve d'après les capteurs.
@@ -27,6 +28,16 @@ struct LiveDrive {
 
     private var lastReading: GPSReading
     private var isStill = true
+    /// Garée : on est à pied, chez soi ou au bureau. Un feu rouge n'est qu'un arrêt.
+    private(set) var isParked = true
+    private var hasDriven = false
+    private var evidence = 0
+    private var stoppedAt: TimeInterval?
+    private var activity: Activity?
+    private var bestAccuracy: Double
+    private let openedAt: TimeInterval
+    /// Au-delà, ce n'est plus un piéton. En m/s, jamais affiché.
+    private static let drivingSpeed = 3.5
     private var isCourseKnown = false
     private var hasOutlier = false
     /// Point de repère pour déduire la direction du déplacement quand le GPS ne la donne pas.
@@ -51,11 +62,21 @@ struct LiveDrive {
 
     private var shown: PlanePoint
     private var isPlaced = false
+    /// Dernier endroit où la voiture a été posée d'un coup.
+    private var spot: (place: PlanePoint, bearing: Double)?
     private var clock: TimeInterval?
+
+    /// Bord de rue où l'on se gare : l'axe de la rue, et la distance entre cet axe et les places.
+    struct Kerb { var points: [PlanePoint]; var offset: Double }
+    var kerbs: [Kerb] = [] { didSet { isAtKerb = false } }
+    private var isAtKerb = false
 
     init(start: GPSReading) {
         plane = LocalPlane(origin: start.coordinate)
         lastReading = start
+        bestAccuracy = start.accuracy
+        openedAt = start.time
+        evidence = (start.speed ?? 0) >= Self.drivingSpeed ? 1 : 0
         place = plane.point(start.coordinate)
         landmark = place
         shown = place
@@ -66,7 +87,7 @@ struct LiveDrive {
 
     /// Vrai quand la voiture est arrêtée et que plus rien ne bouge à l'écran.
     var isSettled: Bool {
-        speed == 0 && (isPlaced || roads.roads.isEmpty) && abs(Angle.delta(from: frame.cameraBearing, to: frame.car.bearing)) < 0.05
+        speed == 0 && (isPlaced || roads.roads.isEmpty) && (!isParked || isAtKerb) && abs(Angle.delta(from: frame.cameraBearing, to: frame.car.bearing)) < 0.05
     }
 
     // MARK: Mesures
@@ -83,24 +104,46 @@ struct LiveDrive {
         let measured = plane.point(reading.coordinate), moved = (measured - plane.point(lastReading.coordinate)).length
         if moved / dt > Self.impossibleSpeed {
             // Un point aberrant isolé s'oublie ; s'il se confirme, c'est qu'on est vraiment ailleurs.
-            if hasOutlier { restart(at: reading) }
+            if hasOutlier { isParked ? (lastReading = reading) : restart(at: reading) }
             hasOutlier.toggle()
             return
         }
         hasOutlier = false
-        // Sortie de tunnel ou retour dans l'app : on repart de là, sans traverser la ville à toute allure.
-        if dt > 6, moved > 150 { return restart(at: reading) }
-        let before = lastReading.speed ?? speed
+        let before = lastReading.speed ?? speed, now = reading.speed ?? moved / dt
         lastReading = reading
+        // Longue absence : a-t-on roulé ou marché pendant que l'app était fermée ?
+        let hasDrivenAway = dt > 6 && moved > 150 && (moved / dt > 2.5 || moved > 1500)
 
-        let now = reading.speed ?? moved / dt
-        // À l'arrêt, le GPS continue de flotter autour de la voiture : on ne bouge plus.
-        isStill = isStill ? now < 1.2 : now < 0.6
+        if isParked {
+            guard drives(reading, speed: now, moved: moved, dt: dt) else {
+                hasDrivenAway ? restart(at: reading) : waitParked(reading, at: measured)
+                return
+            }
+            isParked = false
+            hasDriven = true
+            nearby = nil
+            // Premier départ : jusqu'ici, son sens était deviné. On la tourne d'un coup au lieu de lui faire faire une boucle.
+            if !isCourseKnown { isPlaced = false }
+            if (measured - place).length > 40 { restart(at: reading) } else { moveAll(by: measured - place) }
+        } else {
+            // Sortie de tunnel ou retour dans l'app : on repart de là, sans traverser la ville à toute allure.
+            if hasDrivenAway {
+                restart(at: reading)
+                isParked = now < Self.drivingSpeed
+                return
+            }
+            if activity == .onFoot && now < 4 || dt > 60 && now < Self.drivingSpeed { return park() }
+        }
+
+        // À l'arrêt, le GPS continue de flotter, et le conducteur peut descendre : on ne repart pas à l'allure d'un piéton.
+        isStill = isStill ? now < (activity == .inVehicle ? 1.2 : 2.2) : now < 0.6
         if isStill {
             (speed, acceleration, rate) = (0, 0, 0)
-            if (measured - place).length > max(reading.accuracy * 2.5, 30) { place = measured; past = []; isPlaced = false }
+            stoppedAt = stoppedAt ?? reading.time
+            if let stoppedAt, reading.time - stoppedAt > 90 { park() }
             return
         }
+        stoppedAt = nil
         speed = now
         acceleration = min(max((now - before) / dt, -4), 3)
 
@@ -108,9 +151,68 @@ struct LiveDrive {
         correctHeading(course(of: reading, at: measured), was: then.heading, dt: dt)
         // Plus le GPS se dit précis, plus on le croit.
         let trust = min(max(3 / (reading.accuracy + 1), 0.12), 0.5)
-        let error = measured - then.place, shift = error.length > 40 ? error : error * trust
+        let error = measured - then.place
+        moveAll(by: error.length > 40 ? error : error * trust)
+    }
+
+    private mutating func moveAll(by shift: PlanePoint) {
         place = place + shift
         for i in past.indices { past[i].place = past[i].place + shift }
+    }
+
+    // MARK: Garée ou en route
+
+    /// Ce que l'iPhone comprend de nos mouvements, si on l'y autorise.
+    enum Activity { case onFoot, inVehicle }
+
+    mutating func sense(_ activity: Activity?) { self.activity = activity }
+
+    /// Garée, la voiture ne repart que si l'on roule vraiment : ni un piéton, ni un GPS qui flotte dans une maison.
+    private mutating func drives(_ reading: GPSReading, speed: Double, moved: Double, dt: TimeInterval) -> Bool {
+        let isWalking = activity == .onFoot && speed < 7, enough = activity == .inVehicle ? 1.5 : Self.drivingSpeed
+        // Le déplacement doit confirmer l'allure annoncée.
+        guard !isWalking, reading.accuracy <= 35, speed >= enough, moved > speed * min(dt, 3) * 0.4 else { evidence = 0; return false }
+        evidence += 1
+        return evidence >= 2 || dt > 6 && speed > 6
+    }
+
+    /// L'app s'est ouverte alors qu'on ne roule pas : on est sans doute dans un bâtiment, et la voiture dans la rue.
+    private var isWaiting: Bool { isParked && !hasDriven }
+
+    /// Se range doucement contre le trottoir. Dans une cour ou à la campagne, la voiture reste où elle s'est arrêtée.
+    private mutating func pullOver(_ dt: TimeInterval) {
+        guard !isAtKerb else { return }
+        let right = PlanePoint.direction(bearing: frame.car.bearing + 90), side = roads.drivesOnLeft ? -1.0 : 1.0
+        var best: (gap: Double, shift: Double)?
+        for kerb in kerbs {
+            for (a, b) in zip(kerb.points, kerb.points.dropFirst()) {
+                let ab = b - a, ap = shown - a, square = ab.x * ab.x + ab.y * ab.y
+                guard square > 0 else { continue }
+                let t = (ap.x * ab.x + ap.y * ab.y) / square, turn = abs(Angle.delta(from: ab.bearing, to: frame.car.bearing))
+                guard 0...1 ~= t, min(turn, 180 - turn) < 20 else { continue }
+                let gap = shown - (a + ab * t)
+                guard gap.length < kerb.offset + 1.5, gap.length < best?.gap ?? .infinity else { continue }
+                best = (gap.length, side * kerb.offset - (gap.x * right.x + gap.y * right.y))
+            }
+        }
+        guard let best, abs(best.shift) > 0.02 else { return isAtKerb = true }
+        shown = shown + right * (best.shift * (1 - exp(-dt / 0.6)))
+        frame.car.coordinate = plane.coordinate(shown)
+        frame.distance += 0.0001 // pour qu'elle soit redessinée
+    }
+
+    private mutating func park() {
+        isAtKerb = false
+        (speed, acceleration, rate, isStill, isParked, evidence, stoppedAt) = (0, 0, 0, true, true, 0, nil)
+    }
+
+    /// Une fois garée, la voiture reste là même si l'on s'éloigne à pied.
+    /// Seule exception : à l'ouverture, le GPS met quelques secondes à devenir précis.
+    private mutating func waitParked(_ reading: GPSReading, at measured: PlanePoint) {
+        guard !hasDriven, reading.time - openedAt < 60, reading.accuracy < bestAccuracy * 0.7 else { return }
+        bestAccuracy = reading.accuracy
+        guard (measured - place).length > 5 else { return }
+        (place, past, isPlaced) = (measured, [], false)
     }
 
     private mutating func course(of reading: GPSReading, at p: PlanePoint) -> Double? {
@@ -158,7 +260,6 @@ struct LiveDrive {
     }
 
     private mutating func restart(at reading: GPSReading) {
-        lastReading = reading
         place = plane.point(reading.coordinate)
         landmark = place
         (speed, acceleration, rate, isStill) = (0, 0, 0, true)
@@ -178,7 +279,12 @@ struct LiveDrive {
         clock = now
         predict(dt, now: now)
         let target = target(dt)
+        // La carte affine ses rues au fil des secondes : une voiture qui attend suit leur tracé le plus précis.
+        if isWaiting, hasNewRoads, target.isOnRoad, let spot, (target.place - spot.place).length > 1
+            || abs(Angle.delta(from: spot.bearing, to: target.bearing)) > 3 { isPlaced = false }
+        hasNewRoads = false
         if isPlaced { follow(target, dt: dt) } else { put(target) }
+        if isParked, isPlaced { pullOver(dt) }
         let gain = 1 - exp(-dt / Self.cameraResponse)
         frame.cameraBearing = Angle.normalized(frame.cameraBearing + Angle.delta(from: frame.cameraBearing, to: frame.car.bearing) * gain)
     }
@@ -208,9 +314,11 @@ struct LiveDrive {
 
     /// Où dessiner la voiture : dans sa bande quand elle suit une rue, librement quand elle tourne.
     private mutating func target(_ dt: TimeInterval) -> (place: PlanePoint, bearing: Double, isOnRoad: Bool) {
-        if nearby == nil || (nearby.map { ($0.center - place).length > 20 } ?? true) { nearby = (roads.near(place, within: 65), place) }
+        if nearby == nil || (nearby.map { ($0.center - place).length > 20 } ?? true) { nearby = (roads.near(place, within: isWaiting ? 140 : 65), place) }
         let network = nearby?.network ?? roads
-        match = network.match(place, course: heading, isCourseKnown: isCourseKnown, accuracy: max(lastReading.accuracy, 18), previous: match)
+        match = network.match(place, course: heading, isCourseKnown: isCourseKnown && !isWaiting,
+                              accuracy: isWaiting ? 120 : max(lastReading.accuracy, 18), previous: match,
+                              farthest: isWaiting ? 120 : 40)
         let travelled = speed * dt
         guard let match else {
             bias = bias * exp(-travelled / 30)
@@ -220,7 +328,11 @@ struct LiveDrive {
         // On regarde un peu en avance : une voiture qui commence à tourner s'écarte déjà de sa rue.
         let away = Angle.delta(from: match.bearing, to: heading)
         let coming = abs(away + rate * 0.35)
-        let grip = isCourseKnown ? min(max((30 - max(coming, match.turn * 0.7)) / 20, 0), 1) : 1
+        // Dans une cour, un champ ou un grand parking, le GPS reste loin de la rue : on ne l'y ramène pas de force.
+        let across = PlanePoint.direction(bearing: match.bearing + 90), apart = place - match.point
+        let offLane = abs(apart.x * across.x + apart.y * across.y - laneOffset), beyond = (apart - across * (apart.x * across.x + apart.y * across.y)).length
+        let inReach = isWaiting ? 1 : min(max((lastReading.accuracy * 1.5 + 12 - max(offLane, beyond)) / 6, 0), 1)
+        let grip = inReach * (isCourseKnown && !isWaiting ? min(max((30 - max(coming, match.turn * 0.7)) / 20, 0), 1) : 1)
         name(match, grip: grip, travelled: travelled)
 
         let right = PlanePoint.direction(bearing: match.bearing + 90), gap = place - match.point
@@ -236,7 +348,7 @@ struct LiveDrive {
             heading = Angle.normalized(heading + Angle.delta(from: heading, to: match.bearing) * (1 - exp(-dt / pull)))
         }
         let free = place + bias
-        let bearing = isCourseKnown ? Angle.normalized(heading + Angle.delta(from: heading, to: match.bearing) * grip) : match.bearing
+        let bearing = isCourseKnown && !isWaiting ? Angle.normalized(heading + Angle.delta(from: heading, to: match.bearing) * grip) : match.bearing
         return (free + (onRoad - free) * grip, bearing, true)
     }
 
@@ -286,6 +398,8 @@ struct LiveDrive {
         // À l'ouverture, la voiture attend de connaître les rues pour se poser sur la sienne.
         if target.isOnRoad || speed > 0 { isPlaced = true }
         shown = target.place
+        spot = (target.place, target.bearing)
+        isAtKerb = false
         frame.car = CarPose(coordinate: plane.coordinate(shown), bearing: target.bearing)
         frame.distance += 0.001
     }

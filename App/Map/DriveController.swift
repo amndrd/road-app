@@ -29,7 +29,7 @@ final class DriveController {
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var isRigFrozen = false
-    @ObservationIgnored private lazy var gyroscope = Gyroscope()
+    @ObservationIgnored private lazy var motionSource = MotionSource()
     /// Écart entre l'horloge de l'écran et celle du GPS.
     @ObservationIgnored private var clockOffset = 0.0
 
@@ -80,6 +80,7 @@ final class DriveController {
 
     func receive(_ reading: GPSReading) {
         guard case .live(var drive) = motion else { return }
+        drive.sense(motionSource.activity)
         drive.receive(reading)
         motion = .live(drive)
         startLink()
@@ -97,6 +98,13 @@ final class DriveController {
         motion = .live(drive)
     }
 
+    func use(_ kerbs: [LiveDrive.Kerb]) {
+        guard case .live(var drive) = motion else { return }
+        drive.kerbs = kerbs
+        motion = .live(drive)
+        startLink()
+    }
+
     // MARK: Trajet
 
     func toggle() { isPlaying ? pause() : play() }
@@ -105,7 +113,7 @@ final class DriveController {
         guard !isPlaying else { return }
         if case .demo(let engine, let drive) = motion, engine.isFinished { motion = .demo(DriveEngine(drive: drive), drive) }
         isPlaying = true
-        if isLive { gyroscope.start() }
+        if isLive { motionSource.start() }
         // On repart avec la voiture, même après avoir exploré la carte.
         if !isFollowing { recenter() }
         UIApplication.shared.isIdleTimerDisabled = true
@@ -119,7 +127,7 @@ final class DriveController {
 
     private func halt() {
         isPlaying = false
-        if isLive { gyroscope.stop() }
+        if isLive { motionSource.stop() }
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -231,7 +239,7 @@ final class DriveController {
             engine.advance(by: dt)
             motion = .demo(engine, drive)
         case .live(var drive):
-            if let rate = gyroscope.rate { drive.turn(rate: rate) }
+            if let rate = motionSource.rate { drive.turn(rate: rate) }
             drive.advance(to: now)
             motion = .live(drive)
         }

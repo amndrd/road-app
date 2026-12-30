@@ -32,7 +32,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         MBXAccessToken: $(MAPBOX_ACCESS_TOKEN)
-        NSMotionUsageDescription: Les mouvements de l'iPhone font tourner la voiture au bon moment dans les virages. Ils ne sont ni enregistrés ni partagés.
+        NSMotionUsageDescription: Les mouvements de l'iPhone font tourner la voiture au bon moment, et la laissent garée quand vous marchez. Ils ne sont ni enregistrés ni partagés.
         NSLocationWhenInUseUsageDescription: Votre position place la voiture sur la carte pendant que l'app est ouverte. Elle n'est ni enregistrée ni partagée avec d'autres personnes.
   RoadAppTests:
     type: bundle.unit-test
