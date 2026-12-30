@@ -1,21 +1,25 @@
 # Road (nom provisoire)
 
-Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoise et une voiture vue de derrière. Le trajet est simulé, il n'y a pas encore de GPS.
+Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoise et une voiture vue de derrière. Elle suit votre vraie position, ou un trajet de démonstration.
 
 ![Seattle, Paris et la route des Crêtes](docs/apercu.png)
 
 **Règle du projet :** l'app ne doit jamais encourager la course ou la vitesse sur route publique. Elle n'affiche donc ni vitesse ni chrono.
 
 ## Fonctions
+- « Ma position » : balade libre avec le GPS de l'iPhone. La voiture se pose sur la rue la plus plausible, dans une bande de son sens, tourne en même temps que la vraie grâce au gyroscope et ralentit si le signal se perd
 - Vue 2D ou 3D, avec les immeubles qui sortent du sol au changement
 - Glisser pour déplacer la carte, pincer pour zoomer, tourner ou incliner à deux doigts, bouton pour recentrer
-- Ville vivante : façades et toits variés dans toutes les villes, monuments, arbres, parcs meublés, reflets sur l'eau
+- Ville vivante : villas, rangées, maisons de ville, immeubles et commerces reconnus à leur forme et à leurs voisins, monuments, arbres, parcs meublés, reflets sur l'eau
 - Flèches aux virages, noms de rues, feux et radars
 - Garage : 17 voitures low poly, couleurs de carrosserie, de bandes et de jantes au choix ; les roues tournent quand la voiture avance
 - Les voitures de circuit se regardent seulement : elles attendent le mode Course, réservé aux circuits fermés
 - Six lieux de démo : Seattle, Bruxelles (centre et E40), Paris, New York, Vosges
 
 Les radars viennent d'OpenStreetMap et sont incomplets. Aucun n'est inclus pour la France. Les règles changent selon le pays.
+
+## Vie privée
+La position et les mouvements de l'iPhone servent seulement pendant que l'app est ouverte. Ils ne sont ni enregistrés ni partagés avec d'autres personnes. Mapbox reçoit les demandes de carte du quartier affiché ; ses statistiques d'utilisation sont coupées par défaut.
 
 ## Lancer l'app
 Il faut Xcode 26, [XcodeGen](https://github.com/yonaskolb/XcodeGen) et une clé publique Mapbox.
@@ -42,7 +46,7 @@ blender --background --factory-startup --python Tools/make_models.py -- App/Reso
 ```
 
 ## Décor
-Les façades, les toits et le mobilier des parcs sont inventés à partir du plan des bâtiments et des parcs : ils ne montrent pas la réalité. Un même lieu garde toujours le même décor.
+L'emprise au sol, la hauteur et les commerces viennent de la carte. Les façades, les toits et le mobilier des parcs en sont déduits : ils ne montrent pas la réalité. Un même lieu garde toujours le même décor.
 
 ## Données
 Parcours, feux et radars : © contributeurs OpenStreetMap ([ODbL](https://www.openstreetmap.org/copyright)), via OSRM. Fond de carte : © Mapbox, © OpenStreetMap.
