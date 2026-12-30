@@ -109,6 +109,9 @@ final class CityScene {
     }
     #endif
 
+    /// Bâtiments lus jusqu'ici.
+    var buildings: [CityBuilding] { Array(known.values) }
+
     // MARK: Carrés de ville
 
     private func open(_ tile: CityTile) {
@@ -249,6 +252,8 @@ final class CityScene {
         var all: [Feature] = []
         let roofs = SharedRoof.over(buildings).filter { box.contains(.init(around: $0.outline).widened(by: 1)) }
         let covered = Set(roofs.flatMap(\.members))
+        // Le reste du toit d'une maison profonde garde la teinte du toit commun.
+        let tints = roofs.reduce(into: [Double: Int]()) { all, roof in for id in roof.members { all[id] = roof.tint } }
         for roof in roofs {
             let ring = roof.outline.map(plane.coordinate)
             var top = Feature(geometry: .polygon(Polygon([ring + [ring[0]]])))
@@ -256,6 +261,14 @@ final class CityScene {
                               "facade": false, "roof": "gabled", "design": "row", "floors": 1,
                               "tint": .number(Double(roof.tint)), "roof_tint": .number(Double(roof.tint))]
             all.append(top)
+            for (i, detail) in roof.details.enumerated() {
+                let ring = detail.outline.map(plane.coordinate)
+                var block = Feature(geometry: .polygon(Polygon([ring + [ring[0]]])))
+                block.properties = ["source_id": .number(-(roof.members.min() ?? 0) - Double(i + 1) / 100), "height": .number(detail.height),
+                                    "min_height": .number(detail.base), "facade": false, "roof": "flat", "design": "shed", "floors": 1,
+                                    "tint": .number(Double(detail.tint)), "roof_tint": .number(Double(detail.tint))]
+                all.append(block)
+            }
         }
         for building in buildings {
             // La carte refuse les immeubles qui débordent de leur carré : chaque carré en dessine sa part.
@@ -265,7 +278,7 @@ final class CityScene {
             let look: JSONObject = ["facade": .boolean(building.hasWindows),
                                     "roof": .string(isWhole && !covered.contains(building.id) ? building.roof : "flat"), "design": .string(building.design.rawValue),
                                     "floors": .number(building.floors),
-                                    "tint": .number(Double(building.tint)), "roof_tint": .number(Double(building.roofTint))]
+                                    "tint": .number(Double(building.tint)), "roof_tint": .number(Double(tints[building.id] ?? building.roofTint))]
             for (piece, skin) in zip(building.pieces, skins) {
                 let outline = isWhole ? skin.outline : Outline.clipped(skin.outline, to: box)
                 guard outline.count > 2, Outline.area(outline) > 0.5 else { continue }

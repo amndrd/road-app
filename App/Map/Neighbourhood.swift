@@ -187,12 +187,44 @@ extension CityBuilding {
     }
 }
 
-/// Toit à deux pans posé sur plusieurs maisons d'une rangée, faîte le long de la rue.
+/// Toit à deux pans posé sur deux ou trois maisons d'une rangée, faîte le long de la rue.
+/// Un toit pour une seule maison étroite aurait son faîte dans l'autre sens : Mapbox le met toujours dans la longueur.
 struct SharedRoof {
     var members: Set<Double>
     var outline: [PlanePoint]
     var base: Double, height: Double
     var tint: Int
+    fileprivate var party: PlanePoint
+    /// Dans le repère de la rue : le long de la façade (x) et vers le jardin (y).
+    fileprivate var box: Outline.Box
+    var details: [Detail] = []
+
+    /// Cheminée ou lucarne.
+    struct Detail { var outline: [PlanePoint]; var base: Double, height: Double; var tint: Int }
+
+    /// Une cheminée pour une maison sur trois, une lucarne pour une sur quatre : toujours les mêmes pour une maison donnée.
+    fileprivate mutating func dress(_ houses: [CityBuilding]) {
+        let street = party.turned, depth = box.high.y - box.low.y, ridge = min(depth * Self.slope, 1.6)
+        func block(_ x: Double, _ y: Double, _ width: Double, _ length: Double, rise: Double, tint: Int) -> Detail {
+            let corners = [(x, y), (x + width, y), (x + width, y + length), (x, y + length)].map { street * $0.0 + party * $0.1 }
+            return Detail(outline: Outline.signedArea(corners) > 0 ? corners : corners.reversed(), base: base, height: height + rise, tint: tint)
+        }
+        for house in houses where members.contains(house.id) {
+            let own = Outline.Box(around: SharedRoof.flat(house, party: party)), width = own.high.x - own.low.x
+            guard width > 4 else { continue }
+            if house.pick(3, salt: 13) == 0 {
+                details.append(block(own.low.x + 0.3, box.low.y + depth * 0.56, 0.6, 0.9, rise: ridge + 0.6, tint: house.tint))
+            }
+            if house.pick(4, salt: 14) == 0 {
+                // Des deux côtés : la carte ne dit pas lequel donne sur la rue.
+                let x = (own.low.x + own.high.x) / 2 - 0.7, rise = ridge * 0.75
+                for y in [box.low.y + depth * 0.14, box.high.y - depth * 0.14 - 1.5] { details.append(block(x, y, 1.4, 1.5, rise: rise, tint: house.tint)) }
+            }
+        }
+    }
+
+    /// Hauteur du faîte par mètre de profondeur, telle que Mapbox la dessine.
+    private static let slope = 0.12
 
     /// Maisons alignées en cours de réunion, mesurées le long de la rue (x) et vers le jardin (y).
     fileprivate struct Run {
@@ -220,7 +252,7 @@ struct SharedRoof {
                     run = longer
                     left.remove(at: i)
                 }
-                if let roof = run.roof { roofs.append(roof) }
+                roofs += run.split()
             }
             return roofs
         }
@@ -241,6 +273,41 @@ private extension SharedRoof.Run {
         return .init(party: party, houses: houses + [house], box: whole, low: low, high: high)
     }
 
+    /// Une vraie rue n'a pas un seul long toit : on change de teinte et un peu de hauteur toutes les deux ou trois maisons.
+    func split() -> [SharedRoof] {
+        guard var roof = roof else { return [] }
+        let party = party
+        let ordered = houses.sorted { Outline.Box(around: SharedRoof.flat($0, party: party)).low.x < Outline.Box(around: SharedRoof.flat($1, party: party)).low.x }
+        var groups: [Self] = [], current: Self?
+        for house in ordered {
+            current = current.map { $0.adding(house) ?? $0 } ?? Self(party: party, houses: [house], box: .init(around: SharedRoof.flat(house, party: party)),
+                                                                     low: house.height, high: house.height)
+            if let group = current, group.houses.count >= 2 + ordered[0].pick(2, salt: UInt64(20 + groups.count)), group.roof != nil {
+                groups.append(group)
+                current = nil
+            }
+        }
+        // La dernière maison, seule, rejoint le toit d'à côté.
+        if let rest = current {
+            if rest.roof != nil { groups.append(rest) } else if let last = groups.popLast() {
+                groups.append(rest.houses.reduce(last) { $0.adding($1) ?? $0 })
+            }
+        }
+        let parts = groups.compactMap(\.roof)
+        // Si le découpage laisse une maison sans toit, on garde le toit commun.
+        guard Set(parts.flatMap(\.members)) == roof.members else { roof.dress(ordered); return [roof] }
+        var tint = ordered[0].tint
+        return parts.enumerated().map { i, part in
+            var part = part
+            let lead = ordered.first { part.members.contains($0.id) }!
+            if i > 0 { tint = (tint + 1 + lead.pick(3, salt: 11)) % 4 }
+            part.tint = tint
+            part.height += Double(lead.pick(3, salt: 12)) * 0.3
+            part.dress(ordered)
+            return part
+        }
+    }
+
     var roof: SharedRoof? {
         let width = box.high.x - box.low.x, depth = box.high.y - box.low.y
         guard width > depth * 1.05, depth > 5 else { return nil }
@@ -252,6 +319,6 @@ private extension SharedRoof.Run {
             .map { street * $0.0 + party * $0.1 }
         return SharedRoof(
             members: Set(houses.map(\.id)), outline: Outline.signedArea(corners) > 0 ? corners : corners.reversed(),
-            base: low, height: high + CityBuilding.skin + 0.2, tint: houses[0].roofTint)
+            base: low, height: high + CityBuilding.skin + 0.2, tint: houses[0].roofTint, party: party, box: box)
     }
 }

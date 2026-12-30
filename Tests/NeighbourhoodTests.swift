@@ -41,15 +41,20 @@ final class NeighbourhoodTests: XCTestCase {
         XCTAssertEqual(all[3]?.facadeBase, 0)
     }
 
-    func testARowSharesOneRoofAlongTheStreet() throws {
-        let all = styled((0..<5).map { house(Double($0 + 1), x: Double($0) * 6) })
-        XCTAssertEqual(Set(all.values.map(\.roofTint)).count, 1)
-        let roofs = SharedRoof.over(all.values)
-        XCTAssertEqual(roofs.count, 1)
-        let roof = try XCTUnwrap(roofs.first), box = Outline.Box(around: roof.outline)
-        XCTAssertEqual(roof.members, [1, 2, 3, 4, 5])
-        XCTAssertEqual(box.high.x - box.low.x, 30, accuracy: 0.01)
-        XCTAssertEqual(box.high.y - box.low.y, 11, accuracy: 0.01)
+    /// Le toit suit la rue, mais change de teinte et de hauteur toutes les deux ou trois maisons.
+    func testARowHasVariedRoofsAlongTheStreet() throws {
+        for count in 2...12 {
+            let all = styled((0..<count).map { house(Double($0 + 1), x: Double($0) * 6) })
+            let roofs = SharedRoof.over(all.values).sorted { Outline.Box(around: $0.outline).low.x < Outline.Box(around: $1.outline).low.x }
+            XCTAssertEqual(roofs.flatMap(\.members).sorted(), (1...count).map(Double.init), "chaque maison a un toit, un seul")
+            for roof in roofs {
+                let box = Outline.Box(around: roof.outline)
+                XCTAssertGreaterThan(box.high.x - box.low.x, box.high.y - box.low.y, "faîte le long de la rue")
+                XCTAssertLessThanOrEqual(roof.members.count, 4)
+                XCTAssertTrue(roof.details.allSatisfy { $0.outline.allSatisfy(box.widened(by: 0.01).contains) }, "rien ne dépasse")
+            }
+            for (a, b) in zip(roofs, roofs.dropFirst()) { XCTAssertNotEqual(a.tint, b.tint) }
+        }
     }
 
     /// Une extension à l'arrière reste plate : le toit ne couvre que la profondeur commune.
@@ -58,7 +63,7 @@ final class NeighbourhoodTests: XCTestCase {
         let box = Outline.Box(around: try XCTUnwrap(SharedRoof.over(deep.values).first).outline)
         XCTAssertEqual(box.high.y - box.low.y, 11, accuracy: 0.01)
         let steps = styled((0..<6).map { house(Double($0 + 1), x: Double($0) * 6, height: $0 < 3 ? 6 : 9) })
-        XCTAssertEqual(SharedRoof.over(steps.values).map(\.members.count), [3, 3], "deux hauteurs, deux toits")
+        XCTAssertTrue(SharedRoof.over(steps.values).allSatisfy { $0.members.isSubset(of: [1, 2, 3]) || $0.members.isSubset(of: [4, 5, 6]) }, "deux hauteurs, deux toits")
         XCTAssertTrue(SharedRoof.over(styled([house(1, x: 0, width: 12)]).values).isEmpty)
     }
 

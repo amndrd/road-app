@@ -153,9 +153,8 @@ struct CityBuilding {
         guard pieces.count == 1, pieces[0].outline.count <= 8 else { return "flat" }
         switch design {
         case .house: return ["gabled", "hipped", "gabled"][pick(3, salt: 2)]
-        case .row: return "gabled"
         // Seule de son rang, une maison étroite aurait un pignon pointu face à la rue.
-        case .townhouse: return facesStreet ? "parapet" : "gabled"
+        case .row, .townhouse: return facesStreet ? "parapet" : "gabled"
         case .shed: return "flat"
         case .old where area < 500: return ["mansard", "parapet"][pickForRow(2, salt: 2)]
         case .civic where area < 900: return "hipped"
