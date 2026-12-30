@@ -17,9 +17,17 @@ struct DriveScreen: View {
             .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
             .onChange(of: garage.style) { _, style in controller.style = style }
             #if DEBUG
+            .overlay(alignment: .top) {
+                if UserDefaults.standard.bool(forKey: "controle") {
+                    Text(controller.audit.report).font(.system(size: 6)).foregroundStyle(.white.opacity(0.5))
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("controle-ville")
+                }
+            }
             .task {
                 // Options de lancement : « -autoplay YES », « -skip 600 » (secondes), « -zoomout 2 »,
-                // « -blend 0.5 » (transition figée), « -flat YES » (carte à plat).
+                // « -blend 0.5 » (transition figée), « -flat YES » (carte à plat),
+                // « -controle YES » (surveille les immeubles, voir `CityAudit`).
                 let options = UserDefaults.standard
                 controller.zoomOut = options.double(forKey: "zoomout")
                 controller.skip(options.double(forKey: "skip"))

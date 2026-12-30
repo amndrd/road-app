@@ -56,6 +56,11 @@ struct DriveMapView: View {
                     let scene = MapScene(map: map, controller: controller, size: geometry.size)
                     self.scene = scene
                     controller.scene = scene
+                    #if DEBUG
+                    if UserDefaults.standard.bool(forKey: "controle") {
+                        Task { [weak scene] in await scene?.check(with: controller.audit) }
+                    }
+                    #endif
                 }
             }
         }

@@ -273,6 +273,12 @@ final class MapScene {
         ground?.dataDidLoad()
     }
 
+    #if DEBUG
+    func check(with audit: CityAudit) async {
+        if let city { await audit.watch(map, city: city) }
+    }
+    #endif
+
     // MARK: Hauteur des routes
 
     /// À l'arrêt, plus aucune image ne relance la lecture : on la refait quand les routes sont chargées.

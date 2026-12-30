@@ -91,6 +91,24 @@ final class CityScene {
         try map.setLayerProperty(for: ID.roofs, property: "model-opacity", value: min(max((rise - 0.85) / 0.15, 0), 1) * opacity)
     }
 
+    #if DEBUG
+    /// Immeubles dont un carré affiché ne montre pas toute la forme connue.
+    var cutBuildings: Set<Double> {
+        var cut: Set<Double> = []
+        for (tile, buildings) in tiles {
+            for (id, building) in buildings {
+                guard let whole = known[id] else { continue }
+                if building.area < whole.area * 0.98 { cut.insert(id) }
+                let isMissingNextDoor = CityTile.touched(by: whole, z: tile.z, plane: plane).contains { next in
+                    tiles[next].map { !$0.isEmpty && $0[id] == nil } ?? false
+                }
+                if isMissingNextDoor { cut.insert(id) }
+            }
+        }
+        return cut
+    }
+    #endif
+
     // MARK: Carrés de ville
 
     private func open(_ tile: CityTile) {

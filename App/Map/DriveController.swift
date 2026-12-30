@@ -161,6 +161,8 @@ final class DriveController {
     }
 
     #if DEBUG
+    @ObservationIgnored let audit = CityAudit()
+
     func skip(_ seconds: TimeInterval) {
         for _ in 0..<Int(max(seconds, 0) * 10) { engine.advance(by: 0.1) }
         refresh()
