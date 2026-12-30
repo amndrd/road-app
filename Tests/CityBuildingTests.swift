@@ -111,6 +111,21 @@ final class CityBuildingTests: XCTestCase {
         XCTAssertEqual(walls.reduce(0) { $0 + ($1.1 - $1.0).length }, 80, accuracy: 0.01)
     }
 
+    /// Même seul nouveau d'un quartier déjà rempli, un immeuble à cheval reçoit ses deux moitiés de façade.
+    func testASharedBuildingNeverWaitsForItsOtherHalf() throws {
+        let plane = LocalPlane(origin: .init(latitude: 47.6, longitude: -122.33))
+        let home = CityTile(z: 15, containing: plane.origin), box = home.box(in: plane), next = CityTile(z: 15, x: home.x + 1, y: home.y)
+        let y = (box.low.y + box.high.y) / 2
+        let street = Dictionary(uniqueKeysWithValues: try (1...100).map {
+            (Double($0 + 100), try XCTUnwrap(building([[square(box.high.x - 100, y, 5)]], id: Double($0 + 100))))
+        })
+        let shared = try XCTUnwrap(building([[rectangle(box.high.x - 30, y, box.high.x + 10, y + 20)]]))
+        let inside = try XCTUnwrap(building([[rectangle(box.high.x - 60, y, box.high.x - 40, y + 20)]]))
+        let changed = CityTile.fill([home: street, next: [7: shared]], with: [7: shared], plane: plane)
+        XCTAssertNotNil(changed[home]?[7])
+        XCTAssertTrue(CityTile.fill([home: street, next: [:]], with: [7: inside], plane: plane).isEmpty, "un seul de plus peut attendre")
+    }
+
     func testTheMostPreciseOutlineIsKept() throws {
         let rough = try XCTUnwrap(building([[rectangle(0, 0, 20, 20)]]))
         let fine = try XCTUnwrap(building([[[(0.0, 0.0), (20, 0), (20, 19), (19, 20), (0, 20)].map { PlanePoint(x: $0.0, y: $0.1) }]]))
