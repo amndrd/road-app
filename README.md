@@ -7,7 +7,7 @@ Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoi
 **Règle du projet :** l'app ne doit jamais encourager la course ou la vitesse sur route publique. Elle n'affiche donc ni vitesse ni chrono.
 
 ## Fonctions
-- « Ma position » : balade libre avec le GPS de l'iPhone. La voiture se pose sur la rue la plus plausible, dans une bande de son sens, tourne en même temps que la vraie grâce au gyroscope et ralentit si le signal se perd
+- « Ma position » : balade libre avec le GPS de l'iPhone. La voiture se pose sur la rue la plus plausible, dans une bande de son sens, tourne en même temps que la vraie grâce au gyroscope et ralentit si le signal se perd. À l'arrêt, elle reste garée au bord de la rue même si l'on marche ou entre dans un bâtiment ; elle peut quitter la route pour une cour ou un chemin
 - Vue 2D ou 3D, avec les immeubles qui sortent du sol au changement
 - Glisser pour déplacer la carte, pincer pour zoomer, tourner ou incliner à deux doigts, bouton pour recentrer
 - Ville vivante : villas, rangées, maisons de ville, immeubles et commerces reconnus à leur forme et à leurs voisins, monuments, arbres, parcs meublés, reflets sur l'eau
