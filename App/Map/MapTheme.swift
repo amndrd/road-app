@@ -35,7 +35,7 @@ enum MapTheme {
     static let shallow = UIColor(hex: 0x2C74A8)
     static let shore = UIColor(hex: 0x6DB4D6)
     static let glint = UIColor(hex: 0x9CCBEF)
-    static let land = UIColor(hex: 0x2A3558)
+    static let land = UIColor(hex: 0x35416B)
     static let greenspace = UIColor(hex: 0x0D6470)
     static let window = UIColor(hex: 0x3B477A)
     static let door = UIColor(hex: 0xFFD59A)

@@ -85,7 +85,7 @@ struct DriveMapView: View {
             .castShadows(true)
             .shadowIntensity(0.35)
         Atmosphere()
-            .range(start: 1.2, end: 9)
+            .range(start: 0.8, end: 6)
             .color(MapTheme.fog)
             .highColor(MapTheme.fog)
             .spaceColor(MapTheme.fog)
