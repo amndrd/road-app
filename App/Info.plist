@@ -22,6 +22,10 @@
 	<string>1</string>
 	<key>MBXAccessToken</key>
 	<string>$(MAPBOX_ACCESS_TOKEN)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Votre position place la voiture sur la carte pendant que l'app est ouverte. Elle n'est ni enregistrée ni partagée avec d'autres personnes.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Les mouvements de l'iPhone font tourner la voiture au bon moment dans les virages. Ils ne sont ni enregistrés ni partagés.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
