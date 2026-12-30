@@ -22,8 +22,10 @@ struct FixInterpolator {
         let t = (time - a.time) / dt
         let plane = LocalPlane(origin: a.coordinate)
         let end = plane.point(b.coordinate)
-        let m0 = PlanePoint.direction(bearing: a.course) * (a.speed * dt)
-        let m1 = PlanePoint.direction(bearing: b.course) * (b.speed * dt)
+        // Avec un vrai GPS, l'allure annoncée dépasse parfois le chemin parcouru : sans limite, la courbe ferait une boucle.
+        let limit = end.length * 3
+        let m0 = PlanePoint.direction(bearing: a.course) * min(a.speed * dt, limit)
+        let m1 = PlanePoint.direction(bearing: b.course) * min(b.speed * dt, limit)
         let t2 = t * t, t3 = t2 * t
         let p = m0 * (t3 - 2 * t2 + t) + end * (3 * t2 - 2 * t3) + m1 * (t3 - t2)
         return CarPose(coordinate: plane.coordinate(p),

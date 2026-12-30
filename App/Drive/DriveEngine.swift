@@ -7,6 +7,8 @@ struct DriveEngine {
         var cameraBearing: Double
         /// Distance parcourue sur l'itinéraire, en mètres.
         var distance: Double
+        /// Rue où l'on roule, vide si elle est inconnue.
+        var street: String
     }
 
     /// Retard d'affichage : il faut connaître la position suivante pour interpoler.
@@ -28,7 +30,8 @@ struct DriveEngine {
         interpolator.add(start)
         frame = Frame(car: CarPose(coordinate: start.coordinate, bearing: start.course),
                       cameraBearing: start.course,
-                      distance: 0)
+                      distance: 0,
+                      street: drive.path.step(at: 0)?.street ?? "")
     }
 
     mutating func advance(by dt: TimeInterval) {
@@ -39,6 +42,7 @@ struct DriveEngine {
         }
         guard let car = interpolator.pose(at: clock - Self.displayDelay) else { return }
         frame.distance = drive.path.distance(nearest: drive.path.plane.point(car.coordinate), from: frame.distance)
+        frame.street = drive.path.step(at: frame.distance)?.street ?? ""
         let gain = 1 - exp(-dt / Self.cameraResponse)
         frame.car = car
         frame.cameraBearing = Angle.normalized(
