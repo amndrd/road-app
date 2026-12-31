@@ -21,10 +21,11 @@ enum MapTheme {
     static let roofs = [0x8785BE, 0x7C97BB, 0x7199AC, 0x8D86B6].map { UIColor(hex: $0) }
     /// Volumes simples, vus avant l'arrivée des fenêtres : d'en haut, on voit surtout leur toit.
     static let volumes = [0x807EB6, 0x758FB2, 0x6A91A4, 0x857EAD].map { UIColor(hex: $0) }
-    static let paving = UIColor(hex: 0x37446F)
+    static let paving = UIColor(hex: 0x3E4C7A)
     static let plaza = UIColor(hex: 0x465688)
-    static let street = UIColor(hex: 0x6784C2)
-    static let parking = UIColor(hex: 0x4E639B)
+    /// Exactement la couleur affichée des routes de la carte.
+    static let street = UIColor(hex: 0x6F8CC8)
+    static let streetGlow = 0.0
     static let path = UIColor(hex: 0x5B7FA0)
     static let lawn = UIColor(hex: 0x0F6A72)
     static let grass = UIColor(hex: 0x127173)
@@ -34,10 +35,16 @@ enum MapTheme {
     static let pitchLine = UIColor(hex: 0x7CC3BF)
     static let hedge = UIColor(hex: 0x2B8A80)
     static let water = UIColor(hex: 0x1B4F86)
+    static let farWater = UIColor(hex: 0x00589A)
     static let shallow = UIColor(hex: 0x2C74A8)
     static let shore = UIColor(hex: 0x6DB4D6)
     static let glint = UIColor(hex: 0x9CCBEF)
-    static let land = UIColor(hex: 0x35416B)
+    static let border = UIColor(hex: 0x8E9BD0)
+    static let placeText = UIColor(hex: 0xDCE4FF)
+    static let countryText = UIColor(hex: 0xA9B7EA)
+    static let runway = UIColor(hex: 0x5B6CA3)
+    static let taxiway = UIColor(hex: 0x4A588C)
+    static let land = UIColor(hex: 0x394672)
     static let greenspace = UIColor(hex: 0x0D6470)
     static let window = UIColor(hex: 0x3B477A)
     static let door = UIColor(hex: 0xFFD59A)
@@ -52,7 +59,7 @@ enum MapTheme {
             showPlaceLabels: false,
             showRoadLabels: false,
             showPedestrianRoads: false,
-            colorBuildings: color(0x465580), // Seulement l'empreinte au sol : nos propres immeubles sortent par-dessus.
+            colorBuildings: color(0x626BB0), // Empreinte au sol, sans éclairage : cette valeur donne à l'écran la teinte du trottoir.
             colorCommercial: StyleColor(land),
             colorEducation: StyleColor(land),
             colorGreenspace: StyleColor(greenspace),

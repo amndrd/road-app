@@ -13,11 +13,17 @@ final class GroundScene {
     private var lastQuery = Date.distantPast
     private var hasNewData = true
     private var isBusy = false
+    private var hidden = LonePaths()
 
     init(map: MapboxMap, plane: LocalPlane) throws {
         self.map = map
         self.plane = plane
         for layer in Self.grounds { try map.addLayer(with: layer, layerPosition: .below("building-footprints")) }
+        // Un aéroport se regarde de loin.
+        for id in ["ground-apron", "ground-taxiway", "ground-runway"] {
+            try map.setLayerProperty(for: id, property: "minzoom", value: 11)
+            if id != "ground-apron" { try map.setLayerProperty(for: id, property: "line-opacity", value: 1) }
+        }
         try map.addLayer(with: Self.hedges, layerPosition: .below(MapScene.ID.buildings))
         for name in Self.models {
             if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
@@ -41,7 +47,7 @@ final class GroundScene {
 
     /// Largeur en mètres, quel que soit le zoom.
     private static func meters(_ width: Double) -> [Any] {
-        ["interpolate", ["exponential", 2], ["zoom"], 14, width * 0.16, 20, width * 10.3]
+        ["interpolate", ["exponential", 2], ["zoom"], 11, width * 0.02, 20, width * 10.3]
     }
 
     private static func fill(_ id: String, _ source: String, _ filter: [Any], _ color: UIColor, opacity: Any = 1) -> [String: Any] {
@@ -70,6 +76,11 @@ final class GroundScene {
         fill("ground-garden", "landuse", ["match", ["get", "type"], ["garden", "playground"], true, false], MapTheme.garden),
         fill("ground-pitch", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitch),
         line("ground-pitch-edge", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitchLine, width: 0.7),
+        // Pistes et voies d'avions : ni rues, ni eau.
+        fill("ground-apron", "aeroway", ["all", ["==", ["geometry-type"], "Polygon"], ["match", ["get", "type"], ["runway", "taxiway", "apron", "helipad"], true, false]],
+             MapTheme.taxiway),
+        line("ground-taxiway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "taxiway"]], MapTheme.taxiway, width: 20),
+        line("ground-runway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "runway"]], MapTheme.runway, width: 45),
         fill("ground-plaza", "road", ["all", ["==", ["geometry-type"], "Polygon"], ["match", ["get", "class"], ["pedestrian", "path"], true, false],
                                       ["!=", ["get", "type"], "platform"]], MapTheme.plaza),
         line("ground-path", "road", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "structure"], "none"],
@@ -104,12 +115,33 @@ final class GroundScene {
             let lines: [Any] = ["==", ["geometry-type"], "LineString"], walk: [Any] = ["match", ["get", "class"], ["path", "pedestrian"], true, false]
             let paths = await self?.read("road", ["all", lines, walk], parts: 4) ?? []
             let roads = await self?.read("road", ["all", lines, ["!", walk]], parts: 6) ?? []
+            let hedges = await self?.read("structure", ["all", ["==", ["get", "class"], "hedge"], lines]) ?? []
             let water = await self?.read("water", ["==", ["geometry-type"], "Polygon"]) ?? []
-            let items = await Task.detached(priority: .utility) {
-                ParkFurniture.place(parks: ParkFurniture.rings(parks, plane), paths: ParkFurniture.lines(paths, plane),
-                                    roads: ParkFurniture.lines(roads, plane), water: ParkFurniture.rings(water, plane), around: place)
+            let (items, lone) = await Task.detached(priority: .utility) {
+                let green = ParkFurniture.rings(parks, plane), streets = ParkFurniture.lines(roads, plane)
+                let items = ParkFurniture.place(parks: green, paths: ParkFurniture.lines(paths, plane), roads: streets,
+                                                water: ParkFurniture.rings(water, plane), around: place)
+                func numbered(_ found: [QueriedSourceFeature]) -> [(id: Double, points: [PlanePoint])] {
+                    found.flatMap { item -> [(id: Double, points: [PlanePoint])] in
+                        guard case .number(let id)? = item.queriedFeature.feature.identifier else { return [] }
+                        return ParkFurniture.lines([item], plane).map { (id, $0) }
+                    }
+                }
+                return (items, LonePaths.find(paths: numbered(paths), hedges: numbered(hedges), roads: streets, parks: green))
             }.value
+            self?.hide(lone)
             self?.show(items)
+        }
+    }
+
+    /// Au fond d'une cour dont la carte ne dit rien d'autre, un bout de chemin ou une haie a l'air d'une erreur.
+    private func hide(_ lone: LonePaths) {
+        guard lone != hidden else { return }
+        hidden = lone
+        for (layer, ids) in [("ground-path", lone.paths), ("park-hedges", lone.hedges)] {
+            guard let filter = (Self.grounds + [Self.hedges]).first(where: { $0["id"] as? String == layer })?["filter"] else { continue }
+            let shown: [Any] = ["match", ["to-number", ["id"], 0], ids.sorted(), false, true]
+            try? map.setLayerProperty(for: layer, property: "filter", value: ids.isEmpty ? filter : ["all", filter, shown] as [Any])
         }
     }
 

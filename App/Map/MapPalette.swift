@@ -34,6 +34,10 @@ enum MapPalette {
             // Lignes blanches : discrètes. Bords de ponts gris : bleu nuit.
             return high > 0.98 ? (0.68, 0.74, 0.92) : (0.14 * high, 0.19 * high, 0.40 * high)
         }
+        // Aéroports : Mapbox impose un bleu vif, qu'on prendrait pour de l'eau.
+        if b == high, b > 0.3, g < 0.5 * b, r < 0.35 * b { return (0.224, 0.275, 0.447) }
+        // Haies au sol : Mapbox assombrit la couleur des parcs jusqu'au noir.
+        if b == high, high < 0.3, g > 2 * r { return (0.08, 0.43, 0.44) }
         guard b < high else { return (r, g, b) }
         if g >= r { return (0.10 * high, 0.62 * high, 0.60 * high) } // feuillage : vert canard
         if g > 0.7 * r && r > 0.6 { return (0.55, 0.62, 0.84) } // lignes jaunes : presque fondues dans la route
