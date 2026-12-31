@@ -36,15 +36,15 @@ struct GarageScreen: View {
                 .frame(height: 340)
                 chooseButton
             }
-            .background(Color(uiColor: MapTheme.ground))
+            .background(Color(uiColor: MapTheme.current.ground))
             .navigationTitle(draft.model.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
             }
         }
-        .preferredColorScheme(.dark)
-        .tint(Color(uiColor: MapTheme.route))
+        .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
+        .tint(Color(uiColor: MapTheme.current.route))
     }
 
     private var models: some View {
@@ -54,10 +54,10 @@ struct GarageScreen: View {
                     let isSelected = draft.modelID == model.id
                     Button(model.name) { draft.modelID = model.id }
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color(uiColor: MapTheme.turnBubbleText) : .white)
+                        .foregroundStyle(isSelected ? Color(uiColor: MapTheme.current.onAccent) : .primary)
                         .padding(.horizontal, 16)
                         .frame(height: 44)
-                        .background(isSelected ? Color(uiColor: MapTheme.route) : .white.opacity(0.1), in: Capsule())
+                        .background(isSelected ? Color(uiColor: MapTheme.current.route) : .primary.opacity(0.08), in: Capsule())
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
@@ -77,7 +77,7 @@ struct GarageScreen: View {
             } label: {
                 Text("Choisir cette voiture")
                     .font(.system(.headline, design: .rounded))
-                    .foregroundStyle(Color(uiColor: MapTheme.turnBubbleText))
+                    .foregroundStyle(Color(uiColor: MapTheme.current.onAccent))
                     .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
@@ -134,7 +134,7 @@ private struct ColorRow: View {
             content()
                 .frame(width: 34, height: 34)
                 .padding(3)
-                .overlay(Circle().stroke(selection == color ? Color(uiColor: MapTheme.route) : .white.opacity(0.15),
+                .overlay(Circle().stroke(selection == color ? Color(uiColor: MapTheme.current.route) : .primary.opacity(0.15),
                                          lineWidth: selection == color ? 3 : 1))
                 .frame(width: 44, height: 44)
         }

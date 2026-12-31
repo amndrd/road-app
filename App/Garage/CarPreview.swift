@@ -37,7 +37,7 @@ struct CarPreview: UIViewRepresentable {
         sun.light?.intensity = 1100
         sun.light?.castsShadow = true
         sun.light?.shadowRadius = 6
-        sun.light?.shadowColor = UIColor.black.withAlphaComponent(0.45)
+        sun.light?.shadowColor = UIColor.black.withAlphaComponent(MapTheme.current.standShadow)
         sun.eulerAngles = SCNVector3(-1.0, 0.6, 0)
         scene.rootNode.addChildNode(sun)
         let sky = SCNNode()
@@ -50,7 +50,7 @@ struct CarPreview: UIViewRepresentable {
         let floor = SCNNode(geometry: SCNCylinder(radius: 2.9, height: 0.06))
         floor.position.y = -0.03
         floor.geometry?.firstMaterial?.lightingModel = .lambert
-        floor.geometry?.firstMaterial?.diffuse.contents = UIColor(hex: 0x33406A)
+        floor.geometry?.firstMaterial?.diffuse.contents = MapTheme.current.stand
         (floor.geometry as? SCNCylinder)?.radialSegmentCount = 96
         scene.rootNode.addChildNode(floor)
 
