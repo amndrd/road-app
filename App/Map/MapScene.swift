@@ -70,6 +70,8 @@ final class MapScene {
     private var heightsVersion = 0
     private var settling: Task<Void, Never>?
     private var registeredImages: Set<String> = []
+    private var layerOrder = LayerOrder(wanted: [])
+    private var lastOrderCheck = Date.distantPast
 
     init(map: MapboxMap, controller: DriveController, theme: MapTheme, size: CGSize) {
         self.map = map
@@ -91,6 +93,16 @@ final class MapScene {
         attempt { try FarScene.add(to: map, below: ID.glowLayer) }
         // Une carte plate, même de très loin : pas de globe.
         attempt { try map.setProjection(StyleProjection(name: .mercator)) }
+        layerOrder = LayerOrder(wanted: map.allLayerIdentifiers.map(\.id))
+    }
+
+    /// Quatre fois par seconde au plus : la lecture est rapide, et il n'y a presque jamais rien à déplacer.
+    private func keepLayerOrder() {
+        guard Date().timeIntervalSince(lastOrderCheck) > 0.25 else { return }
+        lastOrderCheck = Date()
+        for move in layerOrder.moves(from: map.allLayerIdentifiers.map(\.id)) {
+            attempt { try map.moveLayer(withId: move.id, to: .above(move.above)) }
+        }
     }
 
     var currentView: CameraRig.View {
@@ -111,6 +123,7 @@ final class MapScene {
 
     func draw(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) {
         last = (frame, rig, style)
+        keepLayerOrder()
         if abs(frame.distance - lastHeightDistance) > 25 { readHeights(around: frame.distance) }
         roads?.update(around: plane.point(frame.car.coordinate)) { [weak self] in self?.whenShown?.use($0) }
         var look = Look(distance: frame.distance, bearing: frame.car.bearing, presence: rig.carPresence, style: style,
@@ -349,6 +362,8 @@ final class MapScene {
 
     /// À l'arrêt, plus aucune image ne relance la lecture : on la refait quand les routes sont chargées.
     func mapDidLoad() {
+        lastOrderCheck = .distantPast
+        keepLayerOrder()
         ground?.update()
         city?.lookAround()
         city?.checkFacades()
