@@ -31,11 +31,14 @@ final class GarageTests: XCTestCase {
         XCTAssertEqual(Garage(store: store).style, style)
     }
 
-    func testCircuitCarsAreNeverDrivenOnOpenRoads() throws {
+    /// Le choix est purement visuel : toutes les voitures se gardent, celles de circuit aussi.
+    func testEveryCarCanBeChosen() throws {
         let store = try XCTUnwrap(UserDefaults(suiteName: "garage-tests-circuit"))
         store.removePersistentDomain(forName: "garage-tests-circuit")
-        Garage(store: store).style = CarStyle(modelID: "gt-circuit")
-        XCTAssertTrue(Garage(store: store).style.model.isDrivable)
+        for model in CarModel.all {
+            Garage(store: store).style = CarStyle(modelID: model.id)
+            XCTAssertEqual(Garage(store: store).style.model, model)
+        }
     }
 
     func testWheelsRollWithTheRoadAndNeverSeemToTurnBackwards() {

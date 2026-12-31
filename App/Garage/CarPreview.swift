@@ -25,7 +25,7 @@ struct CarPreview: UIViewRepresentable {
 
         let camera = SCNNode()
         camera.camera = SCNCamera()
-        camera.camera?.fieldOfView = 26
+        camera.camera?.fieldOfView = 34 // la plus longue voiture tient en entier, aileron compris
         camera.camera?.projectionDirection = .horizontal
         camera.position = SCNVector3(5.0, 3.2, 7.4)
         camera.look(at: SCNVector3(0, 0.35, 0))

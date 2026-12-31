@@ -20,6 +20,6 @@ final class Garage {
         if let car = store.string(forKey: "car") { saved = CarStyle(modelID: car) }
         if let paint = store.string(forKey: "paint").flatMap({ Int($0, radix: 16) }) { saved.paint = paint }
         #endif
-        style = saved.model.isDrivable ? saved : CarStyle()
+        style = saved
     }
 }

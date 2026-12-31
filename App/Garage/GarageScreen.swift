@@ -52,38 +52,33 @@ struct GarageScreen: View {
             HStack(spacing: 8) {
                 ForEach(CarModel.all.filter { $0.category == category }) { model in
                     let isSelected = draft.modelID == model.id
-                    Button(model.name) { draft.modelID = model.id }
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color(uiColor: MapTheme.current.onAccent) : .primary)
-                        .padding(.horizontal, 16)
-                        .frame(height: 44)
-                        .background(isSelected ? Color(uiColor: MapTheme.current.route) : .primary.opacity(0.08), in: Capsule())
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    Button { draft.modelID = model.id } label: {
+                        Text(model.name)
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color(uiColor: MapTheme.current.onAccent) : .primary)
+                            .padding(.horizontal, 16)
+                            .frame(height: 44)
+                            .background(isSelected ? Color(uiColor: MapTheme.current.route) : .primary.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(QuietButton())
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }
     }
 
     private var chooseButton: some View {
-        VStack(spacing: 8) {
-            if !draft.model.isDrivable {
-                Text("Réservée au futur mode Course, sur circuit fermé.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Button {
-                garage.style = draft
-                dismiss()
-            } label: {
-                Text("Choisir cette voiture")
-                    .font(.system(.headline, design: .rounded))
-                    .foregroundStyle(Color(uiColor: MapTheme.current.onAccent))
-                    .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(!draft.model.isDrivable)
+        Button {
+            garage.style = draft
+            dismiss()
+        } label: {
+            Text("Choisir cette voiture")
+                .font(.system(.headline, design: .rounded))
+                .foregroundStyle(Color(uiColor: MapTheme.current.onAccent))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Color(uiColor: MapTheme.current.route), in: Capsule())
         }
+        .buttonStyle(QuietButton())
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
     }
@@ -138,6 +133,7 @@ private struct ColorRow: View {
                                          lineWidth: selection == color ? 3 : 1))
                 .frame(width: 44, height: 44)
         }
+        .buttonStyle(QuietButton())
         .accessibilityAddTraits(selection == color ? .isSelected : [])
     }
 

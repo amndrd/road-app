@@ -6,6 +6,7 @@ struct CarModel: Identifiable, Hashable {
         case daily = "Quotidien", leisure = "Plaisir", circuit = "Circuit"
     }
 
+    // Le choix d'une voiture est purement visuel : aucune ne change la conduite, et toutes sont disponibles.
     let id: String
     let name: String
     let category: Category
@@ -14,8 +15,6 @@ struct CarModel: Identifiable, Hashable {
     /// Rayon des roues en mètres, pour qu'elles tournent à la bonne cadence.
     let wheelRadius: Double
 
-    /// Les voitures de circuit attendent le mode Course : on ne les conduit pas sur route ouverte.
-    var isDrivable: Bool { category != .circuit }
     var url: URL? { Bundle.main.url(forResource: id, withExtension: "glb") }
 
     static let all: [CarModel] = [
