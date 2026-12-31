@@ -13,6 +13,14 @@ struct CityBuilding {
     var pieces: [Piece]
     /// Donnée par `Neighbourhood`, une fois les voisins connus.
     var style: BuildingStyle?
+    /// Comparé aux hauteurs relevées sur place (voir `MeasuredLevels`), avec ses niveaux s'il en a plusieurs.
+    var isMeasured = false
+    var parts: [Part] = []
+    /// Hauteur que donnait la carte.
+    var mapHeight: Double?
+    /// Pour un niveau : surface du bâtiment entier, et si c'est une partie secondaire.
+    var whole: Double?
+    var isSide = false
 
     struct Piece {
         var outline: [PlanePoint]
@@ -42,9 +50,11 @@ struct CityBuilding {
             guard other.corners > corners else { return self }
             var precise = other
             precise.style = style
+            // Même bâtiment, même hauteur : seuls ses niveaux sont à redécouper, s'il en a.
+            if isMeasured, parts.isEmpty { (precise.isMeasured, precise.mapHeight, precise.height) = (true, mapHeight, height) }
             return precise
         }
-        guard let whole = CityBuilding(id: id, height: height, base: base, type: type, polygons: shape + other.shape),
+        guard let whole = CityBuilding(id: id, height: mapHeight ?? height, base: base, type: type, polygons: shape + other.shape),
               whole.area > area * 1.02 else { return self }
         return whole
     }
@@ -206,6 +216,7 @@ struct CityBuilding {
     /// Chaque bâtiment a un seul type de toit, qui dépend de sa forme. Mapbox dessine mal une pente sur un contour découpé.
     var roof: String {
         guard pieces.count == 1 else { return "flat" }
+        if isSide { return pieces[0].outline.count <= 12 ? "parapet" : "flat" }
         let corners = pieces[0].outline.count
         switch design {
         case .house where isRectangular: return ["gabled", "hipped", "gabled"][pick(3, salt: 2)]
@@ -355,7 +366,7 @@ enum Outline {
     }
 
     /// Retire les points inutiles, à moins de 15 cm de la ligne droite entre leurs voisins.
-    private static func simplified(_ ring: [PlanePoint]) -> [PlanePoint] {
+    static func simplified(_ ring: [PlanePoint]) -> [PlanePoint] {
         var points = ring, i = 0
         while points.count > 3, i < points.count {
             let a = points[(i + points.count - 1) % points.count], p = points[i], b = points[(i + 1) % points.count]

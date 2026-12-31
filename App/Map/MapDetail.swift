@@ -25,7 +25,7 @@ enum MapDetail: String, CaseIterable, Identifiable {
 
     /// Couches montrées ou cachées selon le niveau. Rues, itinéraire, feux et radars restent toujours là.
     var layers: [(id: String, isVisible: Bool)] {
-        ["city-trees", "park-furniture", "park-hedges", "water-glints-a", "water-glints-b", "parks"].map { ($0, self != .light) }
+        ["city-trees", "park-furniture", "park-hedges", "garden-trees", "garden-hedges", "water-glints-a", "water-glints-b", "parks"].map { ($0, self != .light) }
             + [("places", self == .full), ("stations", self == .full)]
     }
 }

@@ -92,6 +92,10 @@ final class MapScene {
         streets?.onKerbs = { [weak self] in self?.whenShown?.use($0) }
         attempt { water = try WaterScene(map: map) }
         attempt { city = try CityScene(map: map, plane: plane) }
+        city?.onBuildings = { [weak self] in
+            self?.ground?.dataDidLoad()
+            self?.readAgainSoon()
+        }
         attempt { try FarScene.add(to: map, below: ID.glowLayer) }
         // Une carte plate, même de très loin : pas de globe.
         attempt { try map.setProjection(StyleProjection(name: .mercator)) }
@@ -102,6 +106,9 @@ final class MapScene {
     /// Change le niveau de détail sans recharger la carte.
     func show(_ detail: MapDetail) {
         self.detail = detail
+        if let data = try? JSONEncoder().encode(DriveMapView.simpleHeight(hasFacades: detail.hasFacades)), let height = try? JSONSerialization.jsonObject(with: data) {
+            try? map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-height", value: height)
+        }
         for layer in detail.layers {
             attempt { try map.setLayerProperty(for: layer.id, property: "visibility", value: layer.isVisible ? "visible" : "none") }
         }
@@ -129,7 +136,7 @@ final class MapScene {
     /// Se cale sur l'autre carte, quand l'utilisateur explore librement.
     func show(_ view: CameraRig.View) {
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch))
-        ground?.update()
+        ground?.update { [city] in city?.drawn ?? [] }
         city?.lookAround()
         streets?.update { [city] in city?.buildings ?? [] }
     }
@@ -172,7 +179,7 @@ final class MapScene {
         let view = rig.view(behind: frame.car.coordinate, bearing: frame.cameraBearing)
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
-        ground?.update()
+        ground?.update { [city] in city?.drawn ?? [] }
         city?.lookAround()
         streets?.update { [city] in city?.buildings ?? [] }
         water?.update()
@@ -181,7 +188,7 @@ final class MapScene {
     /// Déplace la carte librement, le point touché restant sous le doigt.
     func move(by step: MapGesture.Step, canTilt: Bool) {
         defer {
-            ground?.update()
+            ground?.update { [city] in city?.drawn ?? [] }
             city?.lookAround()
             streets?.update { [city] in city?.buildings ?? [] }
         }
@@ -380,7 +387,7 @@ final class MapScene {
             try? await Task.sleep(for: .seconds(4.5))
             guard let self, !Task.isCancelled else { return }
             retry = nil
-            ground?.update()
+            ground?.update { [city] in city?.drawn ?? [] }
             streets?.update { [city] in city?.buildings ?? [] }
         }
     }
@@ -397,7 +404,7 @@ final class MapScene {
     func mapDidLoad() {
         lastOrderCheck = .distantPast
         keepLayerOrder()
-        ground?.update()
+        ground?.update { [city] in city?.drawn ?? [] }
         city?.lookAround()
         city?.checkFacades()
         streets?.update { [city] in city?.buildings ?? [] }

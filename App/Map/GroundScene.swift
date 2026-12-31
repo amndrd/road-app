@@ -4,7 +4,7 @@ import UIKit
 /// Habille le sol : pavés autour des immeubles, places, allées et pelouses, puis buissons, bancs et fontaines dans les parcs.
 @MainActor
 final class GroundScene {
-    private static let furniture = "park-furniture"
+    private static let furniture = "park-furniture", gardens = "garden-ground", trees = "garden-trees", hedgerows = "garden-hedges", pools = "garden-pools"
     private static let models = ["park-bush", "park-flowers", "park-bench", "park-fountain"]
 
     private let map: MapboxMap
@@ -14,11 +14,29 @@ final class GroundScene {
     private var hasNewData = true
     private var isBusy = false
     private var hidden = LonePaths()
+    /// Bâtiments déjà déclarés avec ou sans jardin.
+    private var hasGarden: [Double: Bool] = [:]
+    /// Sols déjà dessinés, gardés tant qu'ils restent en vue.
+    private var soils: [Double: (outline: [PlanePoint], isLawn: Bool)] = [:]
 
     init(map: MapboxMap, plane: LocalPlane) throws {
         self.map = map
         self.plane = plane
         for layer in Self.grounds { try map.addLayer(with: layer, layerPosition: .below("building-footprints")) }
+        // L'herbe passe sous les pavés : là où une rue dense touche des villas, la ville l'emporte.
+        // Tracée à partir de nos contours : dans les carrés de Mapbox, une bande si large serait coupée net au bord.
+        var soil = GeoJSONSource(id: Self.gardens)
+        soil.data = .featureCollection(FeatureCollection(features: []))
+        soil.maxzoom = 14
+        soil.buffer = 256
+        try map.addSource(soil)
+        for (id, isLawn) in [(Self.gardens, true), ("garden-paving", false)] {
+            var layer = Self.line(id, "", ["==", ["get", "lawn"], isLawn], isLawn ? MapTheme.current.lawn : MapTheme.current.paving,
+                                  width: isLawn ? 170 : 76, blur: isLawn ? 44 : 30)
+            layer["source-layer"] = nil
+            layer["source"] = Self.gardens
+            try map.addLayer(with: layer, layerPosition: .below("ground-parking"))
+        }
         // Un aéroport se regarde de loin.
         for id in ["ground-apron", "ground-taxiway", "ground-runway"] {
             try map.setLayerProperty(for: id, property: "minzoom", value: 11)
@@ -41,6 +59,24 @@ final class GroundScene {
                       "model-opacity": ["interpolate", ["linear"], ["zoom"], 15.5, 0, 16, 1] as [Any],
                       "model-cast-shadows": true] as [String: Any]
         ], layerPosition: .below(MapScene.ID.buildings))
+        for id in [Self.trees, Self.hedgerows, Self.pools] {
+            var source = GeoJSONSource(id: id)
+            source.data = .featureCollection(FeatureCollection(features: []))
+            try map.addSource(source)
+        }
+        try map.addLayer(with: [
+            "id": Self.trees, "type": "model", "source": Self.trees, "minzoom": 15, "slot": "middle",
+            "layout": ["model-id": ["get", "model"]],
+            "paint": ["model-scale": [["get", "size"], ["get", "size"], ["get", "size"]],
+                      "model-rotation": [0, 0, ["get", "bearing"]] as [Any],
+                      "model-opacity": ["interpolate", ["linear"], ["zoom"], 15, 0, 15.7, 1] as [Any],
+                      "model-cast-shadows": true] as [String: Any]
+        ], layerPosition: .below(MapScene.ID.buildings))
+        for layer in Self.poolLayers.reversed() { try map.addLayer(with: layer, layerPosition: .above("ground-bridge")) }
+        var hedgerow = Self.hedges
+        for key in ["source-layer", "filter"] { hedgerow[key] = nil }
+        (hedgerow["id"], hedgerow["source"]) = (Self.hedgerows, Self.hedgerows)
+        try map.addLayer(with: hedgerow, layerPosition: .below(MapScene.ID.buildings))
     }
 
     // MARK: Sols
@@ -63,10 +99,19 @@ final class GroundScene {
                    "line-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, 1]] as [String: Any]]
     }
 
+    /// Pavés autour des bâtiments, sauf dans les quartiers à jardins (voir `Gardens`).
+    private static var paving: [String: Any] {
+        var layer = line("ground-paving", "building", ["==", ["get", "underground"], "false"], MapTheme.current.paving, width: 76, blur: 30)
+        var paint = layer["paint"] as? [String: Any] ?? [:]
+        paint["line-opacity"] = ["interpolate", ["linear"], ["zoom"], 14, 0, 15, ["case", ["boolean", ["feature-state", "garden"], false], 0, 1]] as [Any]
+        layer["paint"] = paint
+        return layer
+    }
+
     private static var grounds: [[String: Any]] { [
         fill("ground-parking", "landuse", ["==", ["get", "class"], "parking"], MapTheme.current.paving),
         // Le sol s'éclaircit en fondu près des immeubles : ni trait, ni bordure le long des routes.
-        line("ground-paving", "building", ["==", ["get", "underground"], "false"], MapTheme.current.paving, width: 76, blur: 30),
+        paving,
         // L'eau repasse par-dessus les pavés : sinon les péniches auraient un halo gris.
         fill("ground-water", "water", ["==", ["geometry-type"], "Polygon"], MapTheme.current.water),
         fill("ground-bridge", "structure", ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "class"], "land"]], MapTheme.current.plaza),
@@ -96,12 +141,24 @@ final class GroundScene {
                   "fill-extrusion-line-width": 1.6] as [String: Any]
     ] }
 
+    /// De l'herbe par-dessus le halo que l'eau dessine autour de tout bassin, puis la piscine et sa margelle.
+    private static var poolLayers: [[String: Any]] {
+        [line("garden-pool-grass", "", [], MapTheme.current.lawn, width: 44, blur: 8),
+         line("garden-pool-edge", "", [], MapTheme.current.plaza, width: 1.8),
+         fill("garden-pool", "", [], MapTheme.current.water)].map { layer in
+            var layer = layer
+            for key in ["source-layer", "filter"] { layer[key] = nil }
+            layer["source"] = pools
+            return layer
+        }
+    }
+
     // MARK: Mobilier
 
     /// La carte vient de recevoir un morceau de rue ou de parc.
     func dataDidLoad() { hasNewData = true }
 
-    func update() {
+    func update(buildings: () -> [CityBuilding]) {
         guard map.layerExists(withId: Self.furniture), !isBusy, Date().timeIntervalSince(lastQuery) > 3, map.cameraState.zoom > 15 else { return }
         let place = plane.point(map.cameraState.center)
         if !hasNewData, let lastPlace, (place - lastPlace).length < 250 { return }
@@ -109,7 +166,7 @@ final class GroundScene {
         isBusy = true
         lastPlace = place
         lastQuery = Date()
-        let plane = plane
+        let plane = plane, buildings = buildings()
         Task { [weak self] in
             let parks = await self?.read("landuse", ["==", ["get", "class"], "park"]) ?? []
             let lines: [Any] = ["==", ["geometry-type"], "LineString"], walk: [Any] = ["match", ["get", "class"], ["path", "pedestrian"], true, false]
@@ -117,19 +174,28 @@ final class GroundScene {
             let roads = await self?.read("road", ["all", lines, ["!", walk]], parts: 6) ?? []
             let hedges = await self?.read("structure", ["all", ["==", ["get", "class"], "hedge"], lines]) ?? []
             let water = await self?.read("water", ["==", ["geometry-type"], "Polygon"]) ?? []
-            let (items, lone) = await Task.detached(priority: .utility) {
+            // Terrains qui ont déjà leur décor, ou qui n'en veulent pas.
+            let grounds = await self?.read("landuse", ["match", ["get", "class"], ["pitch", "parking", "agriculture", "industrial", "cemetery", "airport", "sand"], true, false]) ?? []
+            let trees = await self?.readTrees() ?? []
+            let (items, lone, gardens) = await Task.detached(priority: .utility) {
                 let green = ParkFurniture.rings(parks, plane), streets = ParkFurniture.lines(roads, plane)
                 let items = ParkFurniture.place(parks: green, paths: ParkFurniture.lines(paths, plane), roads: streets,
                                                 water: ParkFurniture.rings(water, plane), around: place)
+                let closed = (green + ParkFurniture.rings(grounds, plane)).map { $0[0] }
+                let known = trees.compactMap { tree -> PlanePoint? in
+                    if case .point(let point)? = tree.queriedFeature.feature.geometry { plane.point(point.coordinates) } else { nil }
+                }
+                let gardens = Gardens.grow(buildings: buildings, roads: Self.roads(roads, plane), closed: closed, water: ParkFurniture.rings(water, plane).map { $0[0] }, trees: known, around: place)
                 func numbered(_ found: [QueriedSourceFeature]) -> [(id: Double, points: [PlanePoint])] {
                     found.flatMap { item -> [(id: Double, points: [PlanePoint])] in
                         guard case .number(let id)? = item.queriedFeature.feature.identifier else { return [] }
                         return ParkFurniture.lines([item], plane).map { (id, $0) }
                     }
                 }
-                return (items, LonePaths.find(paths: numbered(paths), hedges: numbered(hedges), roads: streets, parks: green))
+                return (items, LonePaths.find(paths: numbered(paths), hedges: numbered(hedges), roads: streets, parks: green), gardens)
             }.value
             self?.hide(lone)
+            self?.show(gardens)
             self?.show(items)
         }
     }
@@ -158,6 +224,60 @@ final class GroundScene {
             try? await Task.sleep(for: .milliseconds(25))
         }
         return all
+    }
+
+    /// Rues et allées, avec la moitié de leur largeur. Seules les vraies rues sont bordées de haies.
+    private nonisolated static func roads(_ features: [QueriedSourceFeature], _ plane: LocalPlane) -> [Gardens.Road] {
+        features.flatMap { feature -> [Gardens.Road] in
+            guard case .string(let kind)?? = feature.queriedFeature.feature.properties?["class"] else { return [] }
+            let half = switch kind {
+            case "motorway", "trunk": 9.0
+            case "primary", "secondary", "tertiary": 6.0
+            case "street", "street_limited": 4.2
+            default: 2.2
+            }
+            return ParkFurniture.lines([feature], plane).map { .init(points: $0, half: half, hasHedge: ["street", "street_limited", "tertiary"].contains(kind)) }
+        }
+    }
+
+    /// Arbres que la carte connaît déjà.
+    private func readTrees() async -> [QueriedSourceFeature] {
+        guard map.sourceExists(withId: "trees") else { return [] }
+        return await withCheckedContinuation { done in
+            map.querySourceFeatures(for: "trees", options: SourceQueryOptions(sourceLayerIds: ["tree"], filter: true)) {
+                done.resume(returning: (try? $0.get()) ?? [])
+            }
+        }
+    }
+
+    private func show(_ gardens: Gardens) {
+        for (id, outline) in gardens.lawns { soils[id] = (outline, true) }
+        for (id, outline) in gardens.edges { soils[id] = (outline, false) }
+        for id in gardens.others where gardens.edges[id] == nil { soils[id] = nil }
+        if let lastPlace { soils = soils.filter { ($0.value.outline[0] - lastPlace).length < 1600 } }
+        map.updateGeoJSONSource(withId: Self.gardens, geoJSON: .featureCollection(FeatureCollection(features: soils.values.map { soil in
+            var feature = Feature(geometry: .lineString(LineString((soil.outline + [soil.outline[0]]).map(plane.coordinate))))
+            feature.properties = ["lawn": .boolean(soil.isLawn)]
+            return feature
+        })))
+        for (ids, value) in [(gardens.homes, true), (gardens.others, false)] {
+            for id in ids where hasGarden[id] ?? false != value {
+                hasGarden[id] = value
+                map.setFeatureState(sourceId: "streets", sourceLayerId: "building", featureId: String(Int(id)), state: ["garden": value]) { _ in }
+            }
+        }
+        map.updateGeoJSONSource(withId: Self.trees, geoJSON: .featureCollection(FeatureCollection(features: gardens.plants.map {
+            var feature = Feature(geometry: .point(Point(plane.coordinate($0.point))))
+            feature.properties = ["model": .string($0.model), "bearing": .number($0.bearing), "size": .number($0.size)]
+            return feature
+        })))
+        map.updateGeoJSONSource(withId: Self.hedgerows, geoJSON: .featureCollection(FeatureCollection(features: gardens.hedges.map {
+            Feature(geometry: .lineString(LineString($0.map(plane.coordinate))))
+        })))
+        map.updateGeoJSONSource(withId: Self.pools, geoJSON: .featureCollection(FeatureCollection(features: gardens.pools.map {
+            let ring = $0.map(plane.coordinate)
+            return Feature(geometry: .polygon(Polygon([ring + [ring[0]]])))
+        })))
     }
 
     private func show(_ items: [ParkFurniture]) {

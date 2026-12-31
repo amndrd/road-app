@@ -114,6 +114,21 @@ struct DriveMapView: View {
             .starIntensity(0)
     }
 
+    static func simpleHeight(hasFacades: Bool) -> Exp {
+        hasFacades ? Exp(.step) { Exp(.zoom); height("main"); CityScene.minimumZoom; height("low") } : height("main")
+    }
+
+    /// Hauteur des volumes simples : celle du relevé (voir `MeasuredLevels`) quand il existe, sinon celle de la carte.
+    private static func height(_ measured: String) -> Exp {
+        Exp(.max) {
+            Exp(.min) {
+                Exp(.sum) { Exp(.number) { Exp(.get) { "min_height" }; 0 }; 0.5 }
+                Exp(.number) { Exp(.featureState) { measured }; 1000 }
+            }
+            Exp(.subtract) { Exp(.product) { Exp(.number) { Exp(.featureState) { measured }; Exp(.get) { "height" }; 0 }; 0.98 }; 0.5 }
+        }
+    }
+
     @MapContentBuilder private var buildings: some MapContent {
         VectorSource(id: "streets").url("mapbox://mapbox.mapbox-streets-v8")
         // Empreinte visible à plat, d'où l'immeuble sort en 3D.
@@ -133,10 +148,8 @@ struct DriveMapView: View {
             .fillExtrusionColor(buildingColor)
             // Toujours présent, derrière la façade que pose `CityScene` : un immeuble n'est ainsi jamais absent.
             // Mapbox dessine les deux avec un petit écart : un peu plus bas et reculé, le volume ne passe jamais devant.
-            .fillExtrusionHeight(Exp(.max) {
-                Exp(.sum) { Exp(.number) { Exp(.get) { "min_height" }; 0 }; 0.5 }
-                Exp(.subtract) { Exp(.product) { Exp(.number) { Exp(.get) { "height" }; 0 }; 0.98 }; 0.5 }
-            })
+            // Sans façades, de loin, il se montre seul : il prend alors la hauteur du corps principal.
+            .fillExtrusionHeight(Self.simpleHeight(hasFacades: true))
             .fillExtrusionTranslateAnchor(.viewport)
             .fillExtrusionTranslate(Self.setBack)
             .fillExtrusionBase(Exp(.number) { Exp(.get) { "min_height" }; 0 })

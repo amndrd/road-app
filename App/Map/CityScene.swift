@@ -22,6 +22,12 @@ final class CityScene {
     private var tiles: [CityTile: [Double: CityBuilding]] = [:]
     /// Tous les immeubles déjà lus, pour remplir un nouveau carré sans relire la carte.
     private var known: [Double: CityBuilding] = [:]
+    /// Les mêmes, découpés en niveaux : ce que l'on dessine.
+    private var shown: [Double: CityBuilding] = [:]
+    /// Change à chaque nouveau découpage : un carré rempli avec l'ancien est aussitôt repris.
+    private var revision = 0
+    /// Hauteurs déjà données aux volumes simples.
+    private var simpleHeights: [Double: CityBuilding.SimpleHeight] = [:]
     /// Immeubles lus en entier, et si c'était de près : inutile de les redemander.
     private var settled: [Double: Bool] = [:]
     private var lastQuery = Date.distantPast
@@ -106,12 +112,15 @@ final class CityScene {
     }
 
     #if DEBUG
+    /// Morceau de la carte dont le bâtiment, mesuré par la Région, prend la place.
+    func isReplaced(_ id: Double) -> Bool { known[id]?.type == "building:part" && shown[id] == nil }
+
     /// Immeubles dont un carré affiché ne montre pas toute la forme connue.
     var cutBuildings: Set<Double> {
         var cut: Set<Double> = []
         for (tile, buildings) in tiles {
             for (id, building) in buildings {
-                guard let whole = known[id] else { continue }
+                guard let whole = shown[id] else { continue }
                 if building.area < whole.area * 0.98 { cut.insert(id) }
                 let isMissingNextDoor = CityTile.touched(by: whole, z: tile.z, plane: plane).contains { next in
                     tiles[next].map { !$0.isEmpty && $0[id] == nil } ?? false
@@ -126,6 +135,11 @@ final class CityScene {
     /// Bâtiments lus jusqu'ici.
     var buildings: [CityBuilding] { Array(known.values) }
 
+    /// Les mêmes, avec leurs niveaux et leur allure.
+    var drawn: [CityBuilding] { Array(shown.values) }
+    /// Appelé quand de nouveaux bâtiments sont connus.
+    var onBuildings: (() -> Void)?
+
     // MARK: Carrés de ville
 
     private func open(_ tile: CityTile) {
@@ -139,7 +153,7 @@ final class CityScene {
         }
         // On répond avec tout ce qu'on connaît déjà du quartier. Même vide, la réponse est nécessaire :
         // sans elle, la carte attendrait ce carré pour se dire prête.
-        let current = tiles[tile] ?? [:], known = known, plane = plane, attempts = attempts
+        let revision = revision, current = tiles[tile] ?? [:], known = shown, plane = plane, attempts = attempts
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(30))
             let (buildings, features) = await Task.detached(priority: .userInitiated) {
@@ -148,6 +162,7 @@ final class CityScene {
             }.value
             // Une lecture plus complète a pu arriver entre-temps.
             self?.opening.remove(tile)
+            defer { if let self, self.revision != revision { self.open(tile) } }
             guard let self, let now = self.tiles[tile], now.count <= buildings.count else { return }
             self.tiles[tile] = buildings
             try? map.setCustomGeometrySourceTileData(forSourceId: ID.city, tileId: tile.canonical, features: features)
@@ -195,7 +210,7 @@ final class CityScene {
         (hasNewData, hasNewTile) = (false, false)
         let place = plane.point(map.cameraState.center)
         forgetFarTiles(from: place)
-        let plane = plane, tiles = tiles, known = known, settled = settled, attempts = attempts
+        let plane = plane, tiles = tiles, known = known, shown = shown, settled = settled, attempts = attempts
         // La première lecture rapporte tout le quartier, les suivantes seulement ce qui est nouveau.
         // Un immeuble vu de loin a un contour simplifié : on le relit une fois en s'approchant.
         let parts = settled.isEmpty ? 13 : 4
@@ -212,26 +227,41 @@ final class CityScene {
                 shops = await self?.readShops() ?? []
             }
             // Hors du fil d'affichage, pour ne pas faire saccader la conduite.
-            let (buildings, complete, changes) = await Task.detached(priority: .userInitiated) { [found, shops] in
+            let (buildings, volumes, heights, complete, changes) = await Task.detached(priority: .userInitiated) { [found, shops] in
                 // Un immeuble à cheval sur deux morceaux de carte s'agrandit quand le second arrive.
                 let read = CityBuilding.read(found.map(\.queriedFeature.feature), plane: plane)
                 let places = shops.compactMap { shop -> PlanePoint? in
                     if case .point(let point)? = shop.queriedFeature.feature.geometry { plane.point(point.coordinates) } else { nil }
                 }
-                let buildings = Neighbourhood.styled(known.merging(read) { $0.merging($1) }, shops: places)
+                let all = known.merging(read) { $0.merging($1) }
+                let fresh = Set(read.keys.filter { id in all[id].map { !$0.isMeasured || $0.corners != known[id]?.corners } ?? false })
+                let buildings = Neighbourhood.styled(MeasuredLevels.shared.measured(all, plane: plane), shops: places)
+                let volumes = CityBuilding.drawn(buildings, fresh: fresh, after: shown)
+                let heights = CityBuilding.simpleHeights(buildings, drawn: volumes)
                 // Au bord d'un morceau de carte, un immeuble peut être coupé : ceux-là restent à relire.
                 var seen = settled
                 for id in read.keys {
                     guard let building = buildings[id], CityTile.holds(building, z: 16, plane: plane) else { continue }
                     seen[id] = (building.center - place).length < 900
                 }
-                let changed = CityTile.fill(tiles, with: buildings, plane: plane, all: isLast)
-                return (buildings, seen, changed.map { ($0.key, $0.value, Self.features($0.value.values, in: $0.key, plane: plane, attempts: attempts)) })
+                let changed = CityTile.fill(tiles, with: volumes, plane: plane, all: isLast)
+                return (buildings, volumes, heights, seen, changed.map { ($0.key, $0.value, Self.features($0.value.values, in: $0.key, plane: plane, attempts: attempts)) })
             }.value
             self?.known = buildings
+            let hasMore = volumes.count != self?.shown.count
+            self?.replace(volumes, since: tiles)
+            if hasMore { self?.onBuildings?() }
+            self?.setHeights(heights)
             self?.settled = complete
             await self?.show(changes)
         }
+    }
+
+    /// Les carrés ouverts pendant le calcul ont reçu l'ancien découpage : on les remplit de nouveau.
+    private func replace(_ volumes: [Double: CityBuilding], since read: [CityTile: [Double: CityBuilding]]) {
+        shown = volumes
+        revision += 1
+        for tile in tiles.keys where read[tile] == nil { open(tile) }
     }
 
     /// Repos entre deux lectures, en secondes.
@@ -255,6 +285,21 @@ final class CityScene {
         let options = SourceQueryOptions(sourceLayerIds: ["poi_label"], filter: ["match", ["get", "class"], kinds, true, false] as [Any])
         return await withCheckedContinuation { done in
             map.querySourceFeatures(for: "streets", options: options) { done.resume(returning: (try? $0.get()) ?? []) }
+        }
+    }
+
+    /// Peu à la fois, pour ne pas figer l'image.
+    private func setHeights(_ heights: [Double: CityBuilding.SimpleHeight]) {
+        Task { [weak self] in
+            for (i, (id, height)) in heights.enumerated() {
+                guard let self else { return }
+                if simpleHeights[id].map({ abs($0.main - height.main) > 0.5 || abs($0.low - height.low) > 0.5 }) ?? true {
+                    simpleHeights[id] = height
+                    map.setFeatureState(sourceId: "streets", sourceLayerId: "building", featureId: String(Int(id)),
+                                        state: ["main": height.main, "low": height.low]) { _ in }
+                }
+                if i % 300 == 299 { try? await Task.sleep(for: .milliseconds(16)) }
+            }
         }
     }
 
@@ -352,7 +397,8 @@ final class CityScene {
 
     private func redrawRefused() async {
         let volumes = await visible(MapScene.ID.buildings), drawn = await visible(ID.facades)
-        let refused = volumes.subtracting(drawn).filter { known[$0] != nil && (self.attempts[$0] ?? 0) < CityBuilding.outlines.count - 1 }
+        let parts = shown.keys.filter { CityBuilding.owner($0) != $0 && volumes.contains(CityBuilding.owner($0)) }
+        let refused = volumes.union(parts).subtracting(drawn).filter { shown[$0] != nil && (self.attempts[$0] ?? 0) < CityBuilding.outlines.count - 1 }
         let places = tiles.filter { tile in refused.contains { tile.value[$0] != nil } }
         guard !places.isEmpty, !isBusy else { return }
         isBusy = true
@@ -518,13 +564,26 @@ struct CityTile: Hashable {
                      plane: LocalPlane, all: Bool = false) -> [CityTile: [Double: CityBuilding]] {
         let zooms = Set(tiles.keys.map(\.z))
         var changed: [CityTile: [Double: CityBuilding]] = [:], completed: Set<CityTile> = []
+        // Un bâtiment redécoupé ne laisse aucun de ses anciens niveaux, même dans un carré qu'il ne touche plus.
+        for (tile, known) in tiles {
+            for (id, old) in known {
+                let owner = CityBuilding.owner(id), new = buildings[id]
+                if let new {
+                    guard old.whole != nil || new.whole != nil, !new.isSameVolume(as: old), !touched(by: new, z: tile.z, plane: plane).contains(tile) else { continue }
+                } else if owner == id || buildings[owner] == nil { continue }
+                changed[tile, default: known][id] = nil
+                completed.insert(tile)
+            }
+        }
         for (id, building) in buildings {
             let places = zooms.flatMap { touched(by: building, z: $0, plane: plane) }
             for tile in places {
                 guard let known = tiles[tile] else { continue }
                 // Un immeuble se complète au fil des lectures.
                 if let old = known[id] {
-                    if building.area < old.area * 1.02 { continue }
+                    if building.whole == nil, old.whole == nil {
+                        if building.area < old.area * 1.02 { continue }
+                    } else if building.isSameVolume(as: old) { continue }
                     completed.insert(tile)
                 } else if places.count > 1 {
                     // À cheval sur deux carrés, il lui faut ses deux moitiés de façade.
@@ -541,6 +600,8 @@ struct CityTile: Hashable {
 }
 
 extension CityBuilding {
+    func isSameVolume(as old: CityBuilding) -> Bool { abs(area - old.area) < old.area * 0.02 && height == old.height && (center - old.center).length < 1 }
+
     /// Immeubles donnés par la carte, dont les morceaux sont réunis.
     static func read(_ features: [Feature], plane: LocalPlane) -> [Double: CityBuilding] {
         var groups: [Double: (properties: JSONObject, polygons: [[[PlanePoint]]])] = [:]
