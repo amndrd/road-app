@@ -15,7 +15,7 @@ struct DriveScreen: View {
             .overlay(alignment: .bottomLeading) { leadingButtons }
             .overlay(alignment: .bottom) { if !controller.isLive { playButton } }
             .overlay(alignment: .top) { if controller.isLive { LocationNotice(status: location.status) } }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
             .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
             .onChange(of: garage.style) { _, style in controller.style = style }
             #if DEBUG
@@ -89,9 +89,9 @@ private struct RoundControl: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.system(size: 17, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
             .frame(width: 48, height: 48)
-            .background(Color(uiColor: MapTheme.ground).opacity(0.88), in: Circle())
-            .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 1))
+            .background(Color(uiColor: MapTheme.current.control).opacity(0.88), in: Circle())
+            .overlay(Circle().stroke(Color(uiColor: MapTheme.current.controlText).opacity(0.14), lineWidth: 1))
     }
 }

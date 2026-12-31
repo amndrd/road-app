@@ -46,7 +46,7 @@ final class CityScene {
         self.map = map
         self.plane = plane
         for name in Self.roofModels {
-            if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
+            if let url = ModelPaint.url(name) {
                 try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
             }
         }
@@ -383,22 +383,22 @@ final class CityScene {
 
     // MARK: Couches
 
-    private static let colors = zip(MapTheme.buildings, MapTheme.roofs).map { (StyleColor($0).rawValue, StyleColor($1).rawValue) }
+    private static var colors: [(String, String)] { zip(MapTheme.current.buildings, MapTheme.current.roofs).map { (StyleColor($0).rawValue, StyleColor($1).rawValue) } }
 
     private static var facadeColor: [Any] {
         ["match", ["get", "building-part"],
-         "window", StyleColor(MapTheme.window).rawValue,
-         "door", StyleColor(MapTheme.door).rawValue,
+         "window", StyleColor(MapTheme.current.window).rawValue,
+         "door", StyleColor(MapTheme.current.door).rawValue,
          "roof", byTint(colors.map(\.1), of: "roof_tint"),
          byTint(colors.map(\.0))]
     }
 
     private static var landmarkColor: [Any] {
         ["match", ["get", "part"],
-         "roof", StyleColor(MapTheme.landmarkRoof).rawValue,
-         "window", StyleColor(MapTheme.window).rawValue,
-         "door", StyleColor(MapTheme.door).rawValue,
-         StyleColor(MapTheme.landmark).rawValue]
+         "roof", StyleColor(MapTheme.current.landmarkRoof).rawValue,
+         "window", StyleColor(MapTheme.current.window).rawValue,
+         "door", StyleColor(MapTheme.current.door).rawValue,
+         StyleColor(MapTheme.current.landmark).rawValue]
     }
 
     private static func byTint(_ values: [String], of property: String = "tint") -> [Any] {
@@ -438,7 +438,7 @@ final class CityScene {
          ] as [String: Any],
          "paint": [
             "building-color": facadeColor,
-            "building-facade-emissive-chance": 0.06,
+            "building-facade-emissive-chance": MapTheme.current.litWindows,
             "building-ambient-occlusion-intensity": 0.4
          ] as [String: Any]]
     }
@@ -458,7 +458,8 @@ final class CityScene {
         ["id": ID.landmarks, "type": "model", "source": ID.landmarks, "minzoom": 14, "slot": "middle",
          "paint": ["model-color": landmarkColor,
                    "model-color-mix-intensity": 1,
-                   "model-emissive-strength": 0.05,
+                   // Certaines tours ont des vitres « métalliques », noires sans reflets : de jour, elles s'éclairent un peu.
+                   "model-emissive-strength": ["match", ["get", "part"], "window", MapTheme.current.landmarkGlass, 0.05] as [Any],
                    "model-ambient-occlusion-intensity": 0.6,
                    "model-roughness": 1] as [String: Any]]
     }

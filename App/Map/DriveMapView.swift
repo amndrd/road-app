@@ -24,9 +24,9 @@ struct DriveMapView: View {
                         })
                         HillshadeLayer(id: "relief-shading", source: "relief")
                             .hillshadeExaggeration(0.9)
-                            .hillshadeShadowColor(UIColor(hex: 0x04161F))
-                            .hillshadeHighlightColor(UIColor(hex: 0x2F9A94))
-                            .hillshadeAccentColor(UIColor(hex: 0x0A3A44))
+                            .hillshadeShadowColor(MapTheme.current.hillShadow)
+                            .hillshadeHighlightColor(MapTheme.current.hillLight)
+                            .hillshadeAccentColor(MapTheme.current.hillAccent)
                             .hillshadeEmissiveStrength(0.6)
                             .slot(.bottom)
                     }
@@ -38,7 +38,7 @@ struct DriveMapView: View {
                     signs
                     car
                 }
-                .mapStyle(MapTheme.style(detailedRoads: true))
+                .mapStyle(MapTheme.current.style(detailedRoads: true))
                 // `MapTouches` est seul à bouger la caméra : deux systèmes à la fois la feraient sauter.
                 .gestureOptions(GestureOptions(panEnabled: false, pinchEnabled: false, rotateEnabled: false,
                                                pitchEnabled: false, doubleTapToZoomInEnabled: false,
@@ -81,19 +81,19 @@ struct DriveMapView: View {
     /// Lumière douce et bleutée, sans reflets : tout paraît mat, comme une maquette.
     @MapContentBuilder private var lights: some MapContent {
         AmbientLight(id: "ambient")
-            .color(UIColor(hex: 0xDCEAFF))
-            .intensity(0.62)
+            .color(MapTheme.current.ambient)
+            .intensity(MapTheme.current.ambientStrength)
         DirectionalLight(id: "sun")
-            .color(UIColor(hex: 0xFFF1E6))
-            .intensity(0.42)
+            .color(MapTheme.current.sun)
+            .intensity(MapTheme.current.sunStrength)
             .direction(azimuthal: 215, polar: 38)
             .castShadows(true)
-            .shadowIntensity(0.26)
+            .shadowIntensity(MapTheme.current.shadow)
         Atmosphere()
             .range(start: 0.8, end: 6)
-            .color(MapTheme.fog)
-            .highColor(MapTheme.fog)
-            .spaceColor(MapTheme.fog)
+            .color(MapTheme.current.fog)
+            .highColor(MapTheme.current.fog)
+            .spaceColor(MapTheme.current.fog)
             .horizonBlend(0.1)
             .starIntensity(0)
     }
@@ -104,7 +104,7 @@ struct DriveMapView: View {
         FillLayer(id: "building-footprints", source: "streets")
             .sourceLayer("building")
             .minZoom(14)
-            .fillColor(MapTheme.plaza)
+            .fillColor(MapTheme.current.plaza)
             .fillEmissiveStrength(0.6)
             .slot(.bottom)
         FillExtrusionLayer(id: ID.buildings, source: "streets")
@@ -171,7 +171,7 @@ struct DriveMapView: View {
     @MapContentBuilder private var trees: some MapContent {
         VectorSource(id: "trees").url("mapbox://mapbox.mapbox-models-v1")
         ForEvery(["tree-leafy", "tree-poplar", "tree-pine", "tree-blossom"], id: \.self) { name in
-            if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
+            if let url = ModelPaint.url(name) {
                 Model(id: name, uri: url)
             }
         }
@@ -199,12 +199,12 @@ struct DriveMapView: View {
         Exp(.match) {
             Exp(.mod) { Exp(.toNumber) { Exp(.id) }; 4 }
             0
-            MapTheme.volumes[0]
+            MapTheme.current.volumes[0]
             1
-            MapTheme.volumes[1]
+            MapTheme.current.volumes[1]
             2
-            MapTheme.volumes[2]
-            MapTheme.volumes[3]
+            MapTheme.current.volumes[2]
+            MapTheme.current.volumes[3]
         }
     }
 
@@ -218,9 +218,9 @@ struct DriveMapView: View {
             .lineGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0
-                MapTheme.travelled.withAlphaComponent(0)
+                MapTheme.current.travelled.withAlphaComponent(0)
                 0.8
-                MapTheme.travelled
+                MapTheme.current.travelled
             })
             .lineWidth(Self.roadWidth(0.9))
             .lineJoin(.miter)
@@ -236,16 +236,16 @@ struct DriveMapView: View {
             .lineGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0.35
-                MapTheme.travelled
+                MapTheme.current.travelled
                 0.6
-                MapTheme.route
+                MapTheme.current.route
             })
             .lineBorderGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0.35
-                MapTheme.travelled
+                MapTheme.current.travelled
                 0.6
-                MapTheme.routeEdge
+                MapTheme.current.routeEdge
             })
             .lineBorderWidth(1.6)
             .lineWidth(Self.roadWidth(1))
@@ -256,9 +256,9 @@ struct DriveMapView: View {
             .lineZOffset(Self.slope)
             .slot(.middle)
         LineLayer(id: ID.routeLine, source: ID.route)
-            .lineColor(MapTheme.route)
+            .lineColor(MapTheme.current.route)
             .lineWidth(Self.roadWidth(1))
-            .lineBorderColor(MapTheme.routeEdge)
+            .lineBorderColor(MapTheme.current.routeEdge)
             .lineBorderWidth(1.6)
             .lineJoin(.miter) // une jointure ronde se superpose et raie les parties translucides
             .lineEmissiveStrength(1)
@@ -274,7 +274,7 @@ struct DriveMapView: View {
             .minZoom(15.5)
             .slot(.middle)
         LineLayer(id: "arrow-edge", source: ID.arrows)
-            .lineColor(MapTheme.routeEdge)
+            .lineColor(MapTheme.current.routeEdge)
             .lineWidth(2)
             .lineJoin(.round)
             .lineEmissiveStrength(1)
@@ -394,8 +394,8 @@ struct DriveMapView: View {
             .textMaxWidth(8)
             .textAnchor(.top)
             .textOffset(x: 0, y: 1)
-            .textColor(MapTheme.parkText)
-            .textHaloColor(MapTheme.ground)
+            .textColor(MapTheme.current.parkText)
+            .textHaloColor(MapTheme.current.ground)
             .textHaloWidth(1.4)
             .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
@@ -416,7 +416,7 @@ struct DriveMapView: View {
             .textRotationAlignment(.viewport)
             .textPitchAlignment(.viewport)
             .textPadding(80)
-            .textColor(UIColor(hex: 0xDDE3F7))
+            .textColor(MapTheme.current.sideStreetText)
             .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
 

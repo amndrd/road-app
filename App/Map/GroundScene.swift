@@ -26,7 +26,7 @@ final class GroundScene {
         }
         try map.addLayer(with: Self.hedges, layerPosition: .below(MapScene.ID.buildings))
         for name in Self.models {
-            if let url = Bundle.main.url(forResource: name, withExtension: "glb") {
+            if let url = ModelPaint.url(name) {
                 try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
             }
         }
@@ -63,38 +63,38 @@ final class GroundScene {
                    "line-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, 1]] as [String: Any]]
     }
 
-    private static let grounds: [[String: Any]] = [
-        fill("ground-parking", "landuse", ["==", ["get", "class"], "parking"], MapTheme.paving),
+    private static var grounds: [[String: Any]] { [
+        fill("ground-parking", "landuse", ["==", ["get", "class"], "parking"], MapTheme.current.paving),
         // Le sol s'éclaircit en fondu près des immeubles : ni trait, ni bordure le long des routes.
-        line("ground-paving", "building", ["==", ["get", "underground"], "false"], MapTheme.paving, width: 76, blur: 30),
+        line("ground-paving", "building", ["==", ["get", "underground"], "false"], MapTheme.current.paving, width: 76, blur: 30),
         // L'eau repasse par-dessus les pavés : sinon les péniches auraient un halo gris.
-        fill("ground-water", "water", ["==", ["geometry-type"], "Polygon"], MapTheme.water),
-        fill("ground-bridge", "structure", ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "class"], "land"]], MapTheme.plaza),
-        fill("ground-lawn", "landuse", ["match", ["get", "class"], ["park", "grass", "cemetery"], true, false], MapTheme.lawn),
-        fill("ground-grass", "landuse", ["==", ["get", "class"], "grass"], MapTheme.grass),
-        fill("ground-wood", "landuse", ["==", ["get", "class"], "wood"], MapTheme.wood),
-        fill("ground-garden", "landuse", ["match", ["get", "type"], ["garden", "playground"], true, false], MapTheme.garden),
-        fill("ground-pitch", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitch),
-        line("ground-pitch-edge", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.pitchLine, width: 0.7),
+        fill("ground-water", "water", ["==", ["geometry-type"], "Polygon"], MapTheme.current.water),
+        fill("ground-bridge", "structure", ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "class"], "land"]], MapTheme.current.plaza),
+        fill("ground-lawn", "landuse", ["match", ["get", "class"], ["park", "grass", "cemetery"], true, false], MapTheme.current.lawn),
+        fill("ground-grass", "landuse", ["==", ["get", "class"], "grass"], MapTheme.current.grass),
+        fill("ground-wood", "landuse", ["==", ["get", "class"], "wood"], MapTheme.current.wood),
+        fill("ground-garden", "landuse", ["match", ["get", "type"], ["garden", "playground"], true, false], MapTheme.current.garden),
+        fill("ground-pitch", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.current.pitch),
+        line("ground-pitch-edge", "landuse", ["==", ["get", "class"], "pitch"], MapTheme.current.pitchLine, width: 0.7),
         // Pistes et voies d'avions : ni rues, ni eau.
         fill("ground-apron", "aeroway", ["all", ["==", ["geometry-type"], "Polygon"], ["match", ["get", "type"], ["runway", "taxiway", "apron", "helipad"], true, false]],
-             MapTheme.taxiway),
-        line("ground-taxiway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "taxiway"]], MapTheme.taxiway, width: 20),
-        line("ground-runway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "runway"]], MapTheme.runway, width: 45),
+             MapTheme.current.taxiway),
+        line("ground-taxiway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "taxiway"]], MapTheme.current.taxiway, width: 20),
+        line("ground-runway", "aeroway", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "type"], "runway"]], MapTheme.current.runway, width: 45),
         fill("ground-plaza", "road", ["all", ["==", ["geometry-type"], "Polygon"], ["match", ["get", "class"], ["pedestrian", "path"], true, false],
-                                      ["!=", ["get", "type"], "platform"]], MapTheme.plaza),
+                                      ["!=", ["get", "type"], "platform"]], MapTheme.current.plaza),
         line("ground-path", "road", ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "structure"], "none"],
                                      ["any", ["==", ["get", "class"], "pedestrian"],
                                       ["match", ["get", "type"], ["footway", "path", "track", "steps"], true, false]],
-                                     ["!=", ["get", "type"], "platform"]], MapTheme.path, width: 3.2)
-    ]
+                                     ["!=", ["get", "type"], "platform"]], MapTheme.current.path, width: 3.2)
+    ] }
 
-    private static let hedges: [String: Any] = [
+    private static var hedges: [String: Any] { [
         "id": "park-hedges", "type": "fill-extrusion", "source": "streets", "source-layer": "structure", "minzoom": 15.5, "slot": "middle",
         "filter": ["all", ["==", ["get", "class"], "hedge"], ["==", ["geometry-type"], "LineString"]],
-        "paint": ["fill-extrusion-color": StyleColor(MapTheme.hedge).rawValue, "fill-extrusion-height": 1.4,
+        "paint": ["fill-extrusion-color": StyleColor(MapTheme.current.hedge).rawValue, "fill-extrusion-height": 1.4,
                   "fill-extrusion-line-width": 1.6] as [String: Any]
-    ]
+    ] }
 
     // MARK: Mobilier
 

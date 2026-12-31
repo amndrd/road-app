@@ -37,10 +37,10 @@ struct LocationNotice: View {
             if let text {
                 Label(text, systemImage: "location.slash.fill")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Color(uiColor: MapTheme.ground).opacity(0.9), in: Capsule())
+                    .background(Color(uiColor: MapTheme.current.control).opacity(0.9), in: Capsule())
                     .transition(.opacity)
             }
         }
@@ -71,18 +71,19 @@ struct LocationWaitingScreen: View {
                 Button("Ouvrir les réglages") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
+                .foregroundStyle(.white)
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 8)
             }
             TripMenu(trip: $trip) { Text("Choisir un lieu de démonstration").padding(8) }
         }
         .multilineTextAlignment(.center)
-        .foregroundStyle(.white)
+        .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: MapTheme.ground).ignoresSafeArea())
-        .tint(Color(uiColor: MapTheme.currentStreet))
-        .preferredColorScheme(.dark)
+        .background(Color(uiColor: MapTheme.current.ground).ignoresSafeArea())
+        .tint(Color(uiColor: MapTheme.current.currentStreet))
+        .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
     }
 
     private var title: String {

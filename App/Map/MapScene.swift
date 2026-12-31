@@ -80,7 +80,7 @@ final class MapScene {
         height = size.height
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
-        attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table)) }
+        attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table(MapTheme.current.palette))) }
         attempt { ground = try GroundScene(map: map, plane: plane) }
         attempt { streets = try StreetScene(map: map, plane: plane) }
         streets?.onKerbs = { [weak self] in self?.controller?.use($0) }
@@ -301,7 +301,7 @@ final class MapScene {
         try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.fading(far: 0, near: Self.hiddenCarOpacity * rig.carPresence))
         try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: Self.fading(far: 1, near: 1 - rig.carPresence))
         try map.setLayerProperty(for: ID.streetLayer, property: "icon-opacity", value: Self.fading(far: 0, near: rig.carPresence))
-        let color = MapTheme.routeFlat.mixed(with: MapTheme.route, rig.carPresence)
+        let color = MapTheme.current.routeFlat.mixed(with: MapTheme.current.route, rig.carPresence)
         try map.setLayerProperty(for: ID.routeLine, property: "line-color", value: StyleColor(color).rawValue)
     }
 

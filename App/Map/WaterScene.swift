@@ -34,12 +34,12 @@ final class WaterScene {
         }
     }
 
-    private static let shores: [[String: Any]] = [("water-shallow", 34.0, 26.0, MapTheme.shallow, 0.75), ("water-shore", 7.0, 5.0, MapTheme.shore, 0.55)].map { id, width, blur, color, opacity in
+    private static var shores: [[String: Any]] { [("water-shallow", 34.0, 26.0, MapTheme.current.shallow, 0.75), ("water-shore", 7.0, 5.0, MapTheme.current.shore, 0.55)].map { id, width, blur, color, opacity in
         ["id": id, "type": "line", "source": "streets", "source-layer": "water", "minzoom": 13, "slot": "bottom",
          "layout": ["line-join": "round"],
          "paint": ["line-color": StyleColor(color).rawValue, "line-emissive-strength": 0.6, "line-opacity": opacity,
                    "line-width": meters(width), "line-blur": meters(blur)] as [String: Any]]
-    }
+    } }
 
     private static func meters(_ width: Double) -> [Any] {
         ["interpolate", ["exponential", 2], ["zoom"], 14, width * 0.16, 20, width * 10.3]
@@ -60,7 +60,7 @@ final class WaterScene {
                 let x = random(0...side), y = random(0...side), length = random(8...24), alpha = random(0.18...0.5)
                 context.cgContext.setLineCap(.round)
                 context.cgContext.setLineWidth(random(0.9...1.6))
-                context.cgContext.setStrokeColor(MapTheme.glint.withAlphaComponent(alpha).cgColor)
+                context.cgContext.setStrokeColor(MapTheme.current.glint.withAlphaComponent(alpha).cgColor)
                 for dx in [-side, 0, side] { for dy in [-side, 0, side] {
                     context.cgContext.move(to: CGPoint(x: x + dx, y: y + dy))
                     context.cgContext.addQuadCurve(to: CGPoint(x: x + dx + length, y: y + dy), control: CGPoint(x: x + dx + length / 2, y: y + dy - 4))

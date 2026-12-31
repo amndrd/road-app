@@ -9,24 +9,34 @@ enum MapBadges {
         return renderer.uiImage ?? UIImage()
     }
 
+    /// Images déjà dessinées, avec le thème pour lequel elles l'ont été : la vue les redemande à chaque rafraîchissement.
+    private static var drawn: [String: (theme: String, image: UIImage)] = [:]
+
+    private static func kept(_ name: String, _ draw: () -> UIImage) -> UIImage {
+        if let known = drawn[name], known.theme == MapTheme.current.name { return known.image }
+        let image = draw()
+        drawn[name] = (MapTheme.current.name, image)
+        return image
+    }
+
     static func street(_ name: String) -> UIImage {
         image(Text(name)
             .font(.system(size: 17, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(Color(uiColor: MapTheme.currentStreet), in: Capsule())
+            .background(Color(uiColor: MapTheme.current.currentStreet), in: Capsule())
             .fixedSize())
     }
 
     static func turn(_ name: String) -> UIImage {
         image(Text(name)
             .font(.system(size: 16, weight: .semibold, design: .rounded))
-            .foregroundStyle(Color(uiColor: MapTheme.turnBubbleText))
+            .foregroundStyle(Color(uiColor: MapTheme.current.turnBubbleText))
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .padding(.bottom, 9)
-            .background(Bubble().fill(Color(uiColor: MapTheme.turnBubble)))
+            .background(Bubble().fill(Color(uiColor: MapTheme.current.turnBubble)))
             .overlay(Bubble().stroke(.white.opacity(0.85), lineWidth: 1.5))
             .padding(1)
             .fixedSize())
@@ -53,21 +63,21 @@ enum MapBadges {
             .padding(2)
             .background(.white, in: Circle()))
 
-    static let park = image(
+    static var park: UIImage { kept("park") { image(
         Image(systemName: "tree.fill")
             .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Color(uiColor: MapTheme.ground))
+            .foregroundStyle(Color(uiColor: MapTheme.current.ground))
             .frame(width: 22, height: 22)
-            .background(Color(uiColor: MapTheme.parkText), in: Circle()))
+            .background(Color(uiColor: MapTheme.current.parkText), in: Circle())) } }
 
     /// Fond extensible des noms de rues transversales.
-    static let sideStreet: UIImage = {
+    static var sideStreet: UIImage { kept("side-street") {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        return image(shape.fill(Color(red: 0.2, green: 0.24, blue: 0.4))
-            .overlay(shape.strokeBorder(Color(red: 0.55, green: 0.61, blue: 0.82), lineWidth: 1))
+        return image(shape.fill(Color(uiColor: MapTheme.current.sideStreet))
+            .overlay(shape.strokeBorder(Color(uiColor: MapTheme.current.sideStreetEdge), lineWidth: 1))
             .frame(width: 24, height: 20))
             .resizableImage(withCapInsets: UIEdgeInsets(top: 7, left: 7, bottom: 7, right: 7))
-    }()
+    } }
 
     static let destination = image(
         Image(systemName: "mappin")
@@ -79,17 +89,17 @@ enum MapBadges {
             .padding(2))
 
     /// Halo clair au sol, sous la voiture.
-    static let glow = image(
-        RadialGradient(colors: [Color(red: 0.62, green: 0.91, blue: 1), Color(red: 0.62, green: 0.91, blue: 1).opacity(0)],
+    static var glow: UIImage { kept("glow") { image(
+        RadialGradient(colors: [Color(uiColor: MapTheme.current.glow), Color(uiColor: MapTheme.current.glow).opacity(0)],
                        center: .center, startRadius: 14, endRadius: 62)
-            .frame(width: 124, height: 124))
+            .frame(width: 124, height: 124)) } }
 
-    static let puck = image(
+    static var puck: UIImage { kept("puck") { image(
         Image(systemName: "location.north.fill")
             .font(.system(size: 26, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: 54, height: 54)
-            .background(Color(uiColor: MapTheme.puck), in: Circle()))
+            .background(Color(uiColor: MapTheme.current.puck), in: Circle())) } }
 
     /// Bulle dont la pointe, en bas à gauche, touche le virage.
     private struct Bubble: Shape {

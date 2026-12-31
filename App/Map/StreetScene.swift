@@ -29,7 +29,7 @@ final class StreetScene {
             try map.addSource(source)
             try map.addLayer(with: [
                 "id": id, "type": "fill", "source": id, "minzoom": 15.5, "slot": slot,
-                "paint": ["fill-color": StyleColor(MapTheme.street).rawValue, "fill-emissive-strength": MapTheme.streetGlow,
+                "paint": ["fill-color": StyleColor(MapTheme.current.street).rawValue, "fill-emissive-strength": MapTheme.current.streetGlow,
                           "fill-antialias": true] as [String: Any]
             ], layerPosition: .below(next))
         }
