@@ -176,7 +176,7 @@ final class DriveController {
     }
 
     private func updateRecenter() {
-        let value = !isFollowing || rig.isTurned
+        let value = !isFollowing || rig.isTurned || rig.isFar
         if canRecenter != value { canRecenter = value }
     }
 
@@ -192,7 +192,7 @@ final class DriveController {
     var zoomOut: Double {
         get { rig.zoomOut }
         set {
-            rig.zoomOut = min(max(newValue, CameraRig.zoomRange.lowerBound), CameraRig.zoomRange.upperBound)
+            rig.zoomOut = rig.allowed(newValue)
             refresh()
         }
     }

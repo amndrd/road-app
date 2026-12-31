@@ -60,6 +60,8 @@ final class MapScene {
     private var lastHeightQuery = Date.distantPast
     private var lastHeightDistance = -Double.infinity
     private var nudge = 0.0
+    /// Inclinaison à retrouver en se rapprochant, quand le recul a aplati la vue.
+    private var tiltToRestore: Double?
     private var last: (frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle)?
     /// Ce qui est déjà à l'écran : on ne redessine que ce qui change.
     private var drawnCar: Look?
@@ -84,6 +86,9 @@ final class MapScene {
         streets?.onKerbs = { [weak self] in self?.controller?.use($0) }
         attempt { water = try WaterScene(map: map) }
         attempt { city = try CityScene(map: map, plane: plane) }
+        attempt { try FarScene.add(to: map, below: ID.glowLayer) }
+        // Une carte plate, même de très loin : pas de globe.
+        attempt { try map.setProjection(StyleProjection(name: .mercator)) }
     }
 
     var currentView: CameraRig.View {
@@ -124,10 +129,12 @@ final class MapScene {
     // MARK: Caméra
 
     func follow(_ frame: DriveEngine.Frame, rig: CameraRig) {
+        tiltToRestore = nil
         let view = rig.view(behind: frame.car.coordinate, bearing: frame.cameraBearing)
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
         ground?.update()
+        city?.lookAround()
         streets?.update { [city] in city?.buildings ?? [] }
         water?.update()
     }
@@ -136,11 +143,14 @@ final class MapScene {
     func move(by step: MapGesture.Step, canTilt: Bool) {
         defer {
             ground?.update()
+            city?.lookAround()
+            streets?.update { [city] in city?.buildings ?? [] }
         }
         let state = map.cameraState
         if step.kind == .tilt {
             guard canTilt else { return }
-            map.setCamera(to: CameraOptions(pitch: min(max(state.pitch + step.tilt, 0), CameraRig.maximumPitch)))
+            tiltToRestore = nil
+            map.setCamera(to: CameraOptions(pitch: min(max(state.pitch + step.tilt, 0), CameraRig.steepest(at: state.zoom))))
             return
         }
         // Près de l'horizon, un centimètre à l'écran vaut des kilomètres : on agit comme si le doigt était plus bas.
@@ -149,12 +159,17 @@ final class MapScene {
         let from = CGPoint(x: step.from.x, y: step.from.y + shift), to = CGPoint(x: step.to.x, y: step.to.y + shift)
         if from != to { map.setCamera(to: map.dragCameraOptions(from: from, to: to)) }
         guard step.zoom != 0 || step.rotation != 0 else { return }
-        map.setCamera(to: CameraOptions(anchor: to, zoom: min(max(state.zoom + step.zoom, 10), 20.5),
-                                        bearing: Angle.normalized(state.bearing - step.rotation)))
+        let zoom = min(max(state.zoom + step.zoom, CameraRig.zoomLimits.lowerBound), CameraRig.zoomLimits.upperBound)
+        map.setCamera(to: CameraOptions(anchor: to, zoom: zoom, bearing: Angle.normalized(state.bearing - step.rotation)))
+        let wanted = tiltToRestore ?? state.pitch, pitch = min(wanted, CameraRig.steepest(at: zoom))
+        tiltToRestore = pitch < wanted ? wanted : nil
+        if abs(pitch - state.pitch) > 0.01 { map.setCamera(to: CameraOptions(pitch: pitch)) }
     }
 
     func lean(towards pitch: Double, by dt: TimeInterval) {
-        let now = Double(map.cameraState.pitch)
+        let now = Double(map.cameraState.pitch), most = CameraRig.steepest(at: map.cameraState.zoom)
+        tiltToRestore = pitch > most ? pitch : nil
+        let pitch = min(pitch, most)
         map.setCamera(to: CameraOptions(pitch: now + (pitch - now) * (1 - exp(-dt / 0.22))))
     }
 
@@ -273,16 +288,19 @@ final class MapScene {
         map.updateGeoJSONSource(withId: source, geoJSON: .feature(feature))
     }
 
+    /// De loin, la voiture laisse sa place au point bleu.
+    private static func fading(far: Double, near: Double) -> [Any] { ["interpolate", ["linear"], ["zoom"], 12.8, far, 13.8, near] }
+
     /// Passage entre la carte à plat et la 3D.
     private func drawBlend(_ rig: CameraRig) throws {
         drawnBlend = rig.blend
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-vertical-scale", value: rig.buildingRise)
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-opacity", value: rig.buildingOpacity)
         try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity)
-        try map.setLayerProperty(for: ID.carLayer, property: "model-opacity", value: rig.carPresence)
-        try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.hiddenCarOpacity * rig.carPresence)
-        try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: 1 - rig.carPresence)
-        try map.setLayerProperty(for: ID.streetLayer, property: "icon-opacity", value: rig.carPresence)
+        try map.setLayerProperty(for: ID.carLayer, property: "model-opacity", value: Self.fading(far: 0, near: rig.carPresence))
+        try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.fading(far: 0, near: Self.hiddenCarOpacity * rig.carPresence))
+        try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: Self.fading(far: 1, near: 1 - rig.carPresence))
+        try map.setLayerProperty(for: ID.streetLayer, property: "icon-opacity", value: Self.fading(far: 0, near: rig.carPresence))
         let color = MapTheme.routeFlat.mixed(with: MapTheme.route, rig.carPresence)
         try map.setLayerProperty(for: ID.routeLine, property: "line-color", value: StyleColor(color).rawValue)
     }
@@ -319,6 +337,9 @@ final class MapScene {
     /// À l'arrêt, plus aucune image ne relance la lecture : on la refait quand les routes sont chargées.
     func mapDidLoad() {
         ground?.update()
+        city?.lookAround()
+        city?.checkFacades()
+        streets?.update { [city] in city?.buildings ?? [] }
         // Carte libre : on lit déjà tout ce qu'il faut autour de la voiture, inutile de ralentir les gestes.
         guard let drawnDistance, last?.rig.isFollowing == true else { return }
         lastHeightQuery = .distantPast
@@ -340,7 +361,6 @@ final class MapScene {
                         (RoadSurfaces(features: features, plane: plane), LaneMap(features: features, plane: plane))
                     }.value
                     self?.surfaces = surfaces
-                    self?.streets?.detailed = surfaces
                     self?.controller?.use(lanes)
                     self?.heightsVersion += 1
                     self?.redraw()
@@ -349,15 +369,14 @@ final class MapScene {
             }
             // Hors du fil d'affichage : ce calcul dure plus longtemps qu'une image.
             Task { [weak self] in
-                let (heights, surfaces) = await Task.detached(priority: .userInitiated) {
+                let heights = await Task.detached(priority: .userInitiated) {
                     var heights = known
-                    let surfaces = RoadSurfaces(features: features, plane: plane)
-                    heights.update(from: distance - 60, to: distance + 500, path: path, surfaces: surfaces)
-                    return (heights, surfaces)
+                    heights.update(from: distance - 60, to: distance + 500, path: path,
+                                   surfaces: RoadSurfaces(features: features, plane: plane))
+                    return heights
                 }.value
                 guard let self else { return }
                 self.heights = heights
-                streets?.detailed = surfaces
                 heightsVersion += 1
                 attempt { try self.drawHeights(around: distance) }
             }

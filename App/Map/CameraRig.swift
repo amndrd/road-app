@@ -18,7 +18,9 @@ struct CameraRig {
     static let flatZoom = 15.9
     static let driveZoom = 18.0
     static let drivePitch = 60.0
-    static let zoomRange = -1.6...3.0
+    /// De tout près à un pays et ses voisins (environ 900 km de large).
+    static let zoomLimits = 4.4...20.5
+    private static let closest = -1.6
     private static let morphDuration = 1.5
     static let maximumPitch = 72.0
 
@@ -55,16 +57,27 @@ struct CameraRig {
         let screen = 800 * tile / pow(2, min(view.zoom, Self.driveZoom))
         let away = hypot((view.center.latitude - car.latitude) * 111_320,
                          (view.center.longitude - car.longitude) * 111_320 * cos(car.latitude * .pi / 180)) / screen
-        returnDip = min(max(log2(max(away, 0.01) / 1.5), 0), 5)
+        returnDip = min(max(log2(max(away, 0.01) / 1.5), 0), 10)
         returnDuration = 0.7 + min(away, 1) * 0.3 + returnDip * 0.18
+            + max(Self.driveZoom - view.zoom - 3, 0) * 0.13
     }
 
     /// Deux doigts pendant le suivi : la caméra tourne autour de la voiture sans la quitter.
     mutating func adjust(by step: MapGesture.Step) {
-        zoomOut = min(max(zoomOut - step.zoom, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        zoomOut = allowed(zoomOut - step.zoom)
         turn = Angle.delta(from: 0, to: turn - step.rotation)
         if is3D { lean = min(max(lean + step.tilt, -Self.drivePitch), Self.maximumPitch - Self.drivePitch) }
     }
+
+    func allowed(_ zoomOut: Double) -> Double {
+        min(max(zoomOut, Self.closest), (is3D ? Self.driveZoom : Self.flatZoom) - Self.zoomLimits.lowerBound)
+    }
+
+    /// De loin, l'inclinaison n'apporte plus rien : la vue se remet peu à peu à plat.
+    static func steepest(at zoom: Double) -> Double { maximumPitch * ease(zoom, from: 8, to: 13.5) }
+
+    /// Mode suivi, mais trop loin pour conduire.
+    var isFar: Bool { zoomOut > 3.5 }
 
     mutating func advance(by dt: TimeInterval) {
         let step = dt / Self.morphDuration
@@ -74,11 +87,12 @@ struct CameraRig {
 
     func view(behind car: CLLocationCoordinate2D, bearing: Double) -> View {
         let tilt = Self.ease(blend, from: 0.15, to: 1)
+        let height = max(Self.flatZoom + (Self.driveZoom - Self.flatZoom) * tilt - zoomOut, Self.zoomLimits.lowerBound)
         let target = View(center: car,
-                          zoom: Self.flatZoom + (Self.driveZoom - Self.flatZoom) * tilt - zoomOut,
+                          zoom: height,
                           bearing: Angle.normalized(bearing + turn),
                           // En reculant, la caméra se redresse pour montrer le quartier.
-                          pitch: min(max(Self.drivePitch + lean - max(zoomOut, 0) * 6, 0), Self.maximumPitch) * tilt)
+                          pitch: min(max(Self.drivePitch + lean - max(zoomOut, 0) * 6, 0), Self.steepest(at: height)) * tilt)
         guard let origin, returnProgress < 1 else { return target }
         let t = Self.ease(returnProgress, from: 0, to: 1)
         func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }

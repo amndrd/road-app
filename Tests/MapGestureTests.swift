@@ -106,4 +106,41 @@ final class MapGestureTests: XCTestCase {
         XCTAssertEqual(last.center.latitude, car.latitude)
         XCTAssertEqual(last.zoom, CameraRig.driveZoom)
     }
+
+    // MARK: Vue de loin
+
+    /// On recule jusqu'au pays, à plat, sans dépasser la limite ni garder de recul « en trop ».
+    func testZoomingOutReachesTheCountryAndStops() {
+        let car = CLLocationCoordinate2D(latitude: 50.85, longitude: 4.35)
+        for is3D in [true, false] {
+            var rig = CameraRig()
+            (rig.is3D, rig.blend) = (is3D, is3D ? 1 : 0)
+            for _ in 0..<40 { rig.adjust(by: .init(kind: .pinch, from: .zero, to: .zero, zoom: -0.5)) }
+            let far = rig.view(behind: car, bearing: 0)
+            XCTAssertEqual(far.zoom, CameraRig.zoomLimits.lowerBound, accuracy: 1e-6)
+            XCTAssertEqual(far.pitch, 0, accuracy: 1e-6)
+            XCTAssertTrue(rig.isFar)
+            rig.adjust(by: .init(kind: .pinch, from: .zero, to: .zero, zoom: 1))
+            XCTAssertEqual(rig.view(behind: car, bearing: 0).zoom, CameraRig.zoomLimits.lowerBound + 1, accuracy: 1e-6)
+        }
+    }
+
+    /// Le retour vers la voiture ne saute jamais, même depuis un autre pays.
+    func testComingBackFromFarAwayIsSmooth() {
+        let car = CLLocationCoordinate2D(latitude: 50.85, longitude: 4.35)
+        for (place, zoom) in [(CLLocationCoordinate2D(latitude: 48.86, longitude: 2.35), 5.0), (.init(latitude: 40.71, longitude: -74), 16), (car, 4.4)] {
+            var rig = CameraRig()
+            rig.recenter(from: .init(center: place, zoom: zoom, bearing: 0, pitch: 0), to: car)
+            var last = rig.view(behind: car, bearing: 0), frames = 0
+            while rig.isMoving {
+                rig.advance(by: 1.0 / 60)
+                let now = rig.view(behind: car, bearing: 0)
+                XCTAssertGreaterThanOrEqual(now.zoom, 1)
+                XCTAssertLessThan(abs(now.zoom - last.zoom), 0.4)
+                (last, frames) = (now, frames + 1)
+            }
+            XCTAssertEqual(last.zoom, CameraRig.driveZoom, accuracy: 1e-6)
+            XCTAssertLessThan(frames, 60 * 5)
+        }
+    }
 }

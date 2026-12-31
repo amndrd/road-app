@@ -88,7 +88,7 @@ struct DriveMapView: View {
             .intensity(0.42)
             .direction(azimuthal: 215, polar: 38)
             .castShadows(true)
-            .shadowIntensity(0.35)
+            .shadowIntensity(0.26)
         Atmosphere()
             .range(start: 0.8, end: 6)
             .color(MapTheme.fog)
@@ -104,7 +104,7 @@ struct DriveMapView: View {
         FillLayer(id: "building-footprints", source: "streets")
             .sourceLayer("building")
             .minZoom(14)
-            .fillColor(UIColor(hex: 0x37476F))
+            .fillColor(MapTheme.plaza)
             .fillEmissiveStrength(0.6)
             .slot(.bottom)
         FillExtrusionLayer(id: ID.buildings, source: "streets")
@@ -184,14 +184,14 @@ struct DriveMapView: View {
             .slot(.middle)
     }
 
-    /// Trois mètres vers le fond de l'écran, quel que soit le zoom.
+    /// Un mètre vers le fond de l'écran, quel que soit le zoom.
     private static let setBack = Exp(.interpolate) {
         Exp(.exponential) { 2 }
         Exp(.zoom)
         14
-        [0.0, -0.95]
+        [0.0, -0.32]
         20
-        [0.0, -60.0]
+        [0.0, -20.0]
     }
 
     /// Une teinte par immeuble, toujours la même pour un immeuble donné.
@@ -319,7 +319,7 @@ struct DriveMapView: View {
             .iconAllowOverlap(true)
             .iconIgnorePlacement(true)
             .iconEmissiveStrength(1)
-            .iconOpacity(Exp(.get) { "glow" })
+            .iconOpacity(Exp(.interpolate) { Exp(.linear); Exp(.zoom); 12.8; 0; 13.8; Exp(.get) { "glow" } })
             .symbolZOffset(Exp(.get) { "height" })
             .slot(.middle)
         if let url = controller.style.model.url {
@@ -343,6 +343,7 @@ struct DriveMapView: View {
         }
         SymbolLayer(id: ID.puckLayer, source: ID.position)
             .iconImage("puck")
+            .iconSize(Exp(.interpolate) { Exp(.linear); Exp(.zoom); 6; 0.5; 13; 0.75; 15; 1 })
             .iconRotate(Exp(.get) { "bearing" })
             .iconRotationAlignment(.map)
             .iconPitchAlignment(.map)
@@ -425,6 +426,7 @@ struct DriveMapView: View {
 
         GeoJSONSource(id: ID.turns).data(.featureCollection(FeatureCollection(features: [])))
         SymbolLayer(id: "turn-bubbles", source: ID.turns)
+            .minZoom(13.5)
             .iconImage(Exp(.image) { Exp(.get) { "image" } })
             .iconAnchor(.bottomLeft)
             .iconOffset(x: 6, y: -4)

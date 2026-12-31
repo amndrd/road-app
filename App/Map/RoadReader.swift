@@ -29,6 +29,8 @@ final class RoadReader {
     /// À appeler souvent : ne lit que si la voiture a avancé ou si la carte a reçu du nouveau.
     func update(around place: PlanePoint, _ done: @escaping (RoadNetwork) -> Void) {
         let hasMoved = lastPlace.map { (place - $0).length > 150 } ?? true
+        // De loin, la carte n'a plus que les grands axes, simplifiés : on garde les vraies rues déjà lues.
+        guard lastPlace == nil || map.cameraState.zoom > 14 else { return }
         guard !isBusy, hasMoved || hasNewData, Date().timeIntervalSince(lastRead) > 2 else { return }
         (isBusy, hasNewData, lastPlace, lastRead) = (true, false, place, Date())
         let plane = plane

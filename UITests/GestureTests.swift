@@ -28,6 +28,30 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(app.buttons["Recentrer sur la voiture"].waitForExistence(timeout: 2))
     }
 
+    /// Jusqu'au pays, puis retour à la voiture : en carte libre comme en roulant.
+    func testZoomingOutToTheCountryAndBack() {
+        let app = launch()
+        let recenter = app.buttons["Recentrer sur la voiture"]
+        for isDriving in [false, true] {
+            if isDriving { app.buttons["Lecture"].tap() }
+            for _ in 0..<9 { app.windows.firstMatch.pinch(withScale: 0.15, velocity: -4) }
+            Thread.sleep(forTimeInterval: 3)
+            keep(app, "loin-\(isDriving)")
+            XCTAssertTrue(recenter.waitForExistence(timeout: 3))
+            recenter.tap()
+            XCTAssertTrue(recenter.waitForNonExistence(timeout: 3))
+            Thread.sleep(forTimeInterval: 5)
+            keep(app, "retour-\(isDriving)")
+        }
+    }
+
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
     func testFlatAnd3DAndPlayButtons() {
         let app = launch()
         app.buttons["Passer en 2D"].tap()
