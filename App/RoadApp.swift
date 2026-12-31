@@ -37,7 +37,17 @@ struct RoadApp: App {
                     controller = Self.demo(new, garage)
                     followLocation()
                 }
-                .onChange(of: phase, initial: true) { followLocation() }
+                .onChange(of: phase, initial: true) {
+                    followLocation()
+                    Appearance.shared.update()
+                }
+                .task {
+                    // Une minute de précision suffit pour le coucher du soleil.
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(60))
+                        Appearance.shared.update()
+                    }
+                }
         }
     }
 
@@ -61,6 +71,7 @@ struct RoadApp: App {
         guard trip == .live, phase != .background, hasToken else { return location.stop() }
         location.onReading = { reading in
             guard trip == .live else { return }
+            Appearance.shared.place = reading.coordinate
             if let controller { controller.receive(reading) } else { controller = DriveController(live: reading, style: garage.style) }
         }
         location.start()

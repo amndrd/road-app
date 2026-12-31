@@ -4,17 +4,23 @@ import SwiftUI
 /// Contenu fixe de la carte. Ce qui bouge est dessiné par `MapScene`.
 struct DriveMapView: View {
     let controller: DriveController
-    @State private var scene: MapScene?
+    let theme: MapTheme
+    /// Le style est lu et la scène est prête à recevoir la ville.
+    let onScene: (MapScene) -> Void
+    @State private var stage = Stage()
 
     private typealias ID = MapScene.ID
+
+    /// La carte garde ses réactions, qui gardent la scène, qui garde la carte : sans couper ce cercle,
+    /// chaque carte quittée resterait en mémoire (environ 300 Mo).
+    @MainActor private final class Stage {
+        var scene: MapScene?
+    }
 
     var body: some View {
         GeometryReader { geometry in
             MapReader { proxy in
-                Map(initialViewport: .camera(center: controller.start.car.coordinate,
-                                             zoom: CameraRig.driveZoom,
-                                             bearing: controller.start.cameraBearing,
-                                             pitch: CameraRig.drivePitch)) {
+                Map(initialViewport: opening) {
                     if controller.trip == .demo(.mountain) {
                         Self.relief
                         // Le relief de Mapbox monte par paliers : de près, il découpe les routes en dents de scie.
@@ -24,9 +30,9 @@ struct DriveMapView: View {
                         })
                         HillshadeLayer(id: "relief-shading", source: "relief")
                             .hillshadeExaggeration(0.9)
-                            .hillshadeShadowColor(MapTheme.current.hillShadow)
-                            .hillshadeHighlightColor(MapTheme.current.hillLight)
-                            .hillshadeAccentColor(MapTheme.current.hillAccent)
+                            .hillshadeShadowColor(theme.hillShadow)
+                            .hillshadeHighlightColor(theme.hillLight)
+                            .hillshadeAccentColor(theme.hillAccent)
                             .hillshadeEmissiveStrength(0.6)
                             .slot(.bottom)
                     }
@@ -38,7 +44,7 @@ struct DriveMapView: View {
                     signs
                     car
                 }
-                .mapStyle(MapTheme.current.style(detailedRoads: true))
+                .mapStyle(theme.style(detailedRoads: true))
                 // `MapTouches` est seul à bouger la caméra : deux systèmes à la fois la feraient sauter.
                 .gestureOptions(GestureOptions(panEnabled: false, pinchEnabled: false, rotateEnabled: false,
                                                pitchEnabled: false, doubleTapToZoomInEnabled: false,
@@ -47,15 +53,15 @@ struct DriveMapView: View {
                                                  compass: .init(visibility: .hidden),
                                                  logo: .init(margins: CGPoint(x: 16, y: 6)),
                                                  attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
-                .onMapIdle { _ in scene?.mapDidLoad() }
+                .onMapIdle { _ in stage.scene?.mapDidLoad() }
                 .onSourceDataLoaded { event in
-                    if event.sourceId == "streets", event.type == .tile { scene?.streetsDidLoad() }
+                    if event.sourceId == "streets", event.type == .tile { stage.scene?.streetsDidLoad() }
                 }
                 .onStyleLoaded { _ in
                     guard let map = proxy.map else { return }
-                    let scene = MapScene(map: map, controller: controller, size: geometry.size)
-                    self.scene = scene
-                    controller.scene = scene
+                    let scene = MapScene(map: map, controller: controller, theme: theme, size: geometry.size)
+                    stage.scene = scene
+                    onScene(scene)
                     #if DEBUG
                     if UserDefaults.standard.bool(forKey: "controle") {
                         Task { [weak scene] in await scene?.check(with: controller.audit) }
@@ -65,7 +71,16 @@ struct DriveMapView: View {
             }
         }
         .ignoresSafeArea()
-        .onDisappear { controller.stop() }
+        .onDisappear { stage.scene = nil }
+    }
+
+    /// Une carte qui en remplace une autre s'ouvre au même endroit.
+    private var opening: Viewport {
+        let view = controller.scene?.currentView
+        return .camera(center: view?.center ?? controller.start.car.coordinate,
+                       zoom: view?.zoom ?? CameraRig.driveZoom,
+                       bearing: view?.bearing ?? controller.start.cameraBearing,
+                       pitch: view?.pitch ?? CameraRig.drivePitch)
     }
 
     // MARK: Décor
@@ -81,19 +96,19 @@ struct DriveMapView: View {
     /// Lumière douce et bleutée, sans reflets : tout paraît mat, comme une maquette.
     @MapContentBuilder private var lights: some MapContent {
         AmbientLight(id: "ambient")
-            .color(MapTheme.current.ambient)
-            .intensity(MapTheme.current.ambientStrength)
+            .color(theme.ambient)
+            .intensity(theme.ambientStrength)
         DirectionalLight(id: "sun")
-            .color(MapTheme.current.sun)
-            .intensity(MapTheme.current.sunStrength)
+            .color(theme.sun)
+            .intensity(theme.sunStrength)
             .direction(azimuthal: 215, polar: 38)
             .castShadows(true)
-            .shadowIntensity(MapTheme.current.shadow)
+            .shadowIntensity(theme.shadow)
         Atmosphere()
             .range(start: 0.8, end: 6)
-            .color(MapTheme.current.fog)
-            .highColor(MapTheme.current.fog)
-            .spaceColor(MapTheme.current.fog)
+            .color(theme.fog)
+            .highColor(theme.fog)
+            .spaceColor(theme.fog)
             .horizonBlend(0.1)
             .starIntensity(0)
     }
@@ -104,7 +119,7 @@ struct DriveMapView: View {
         FillLayer(id: "building-footprints", source: "streets")
             .sourceLayer("building")
             .minZoom(14)
-            .fillColor(MapTheme.current.plaza)
+            .fillColor(theme.plaza)
             .fillEmissiveStrength(0.6)
             .slot(.bottom)
         FillExtrusionLayer(id: ID.buildings, source: "streets")
@@ -114,7 +129,7 @@ struct DriveMapView: View {
                 Exp(.eq) { Exp(.get) { "extrude" }; "true" }
                 Exp(.eq) { Exp(.get) { "underground" }; "false" }
             })
-            .fillExtrusionColor(Self.buildingColor)
+            .fillExtrusionColor(buildingColor)
             // Toujours présent, derrière la façade que pose `CityScene` : un immeuble n'est ainsi jamais absent.
             // Mapbox dessine les deux avec un petit écart : un peu plus bas et reculé, le volume ne passe jamais devant.
             .fillExtrusionHeight(Exp(.max) {
@@ -171,7 +186,7 @@ struct DriveMapView: View {
     @MapContentBuilder private var trees: some MapContent {
         VectorSource(id: "trees").url("mapbox://mapbox.mapbox-models-v1")
         ForEvery(["tree-leafy", "tree-poplar", "tree-pine", "tree-blossom"], id: \.self) { name in
-            if let url = ModelPaint.url(name) {
+            if let url = ModelPaint.url(name, theme) {
                 Model(id: name, uri: url)
             }
         }
@@ -195,16 +210,16 @@ struct DriveMapView: View {
     }
 
     /// Une teinte par immeuble, toujours la même pour un immeuble donné.
-    private static var buildingColor: Exp {
+    private var buildingColor: Exp {
         Exp(.match) {
             Exp(.mod) { Exp(.toNumber) { Exp(.id) }; 4 }
             0
-            MapTheme.current.volumes[0]
+            theme.volumes[0]
             1
-            MapTheme.current.volumes[1]
+            theme.volumes[1]
             2
-            MapTheme.current.volumes[2]
-            MapTheme.current.volumes[3]
+            theme.volumes[2]
+            theme.volumes[3]
         }
     }
 
@@ -218,9 +233,9 @@ struct DriveMapView: View {
             .lineGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0
-                MapTheme.current.travelled.withAlphaComponent(0)
+                theme.travelled.withAlphaComponent(0)
                 0.8
-                MapTheme.current.travelled
+                theme.travelled
             })
             .lineWidth(Self.roadWidth(0.9))
             .lineJoin(.miter)
@@ -236,16 +251,16 @@ struct DriveMapView: View {
             .lineGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0.35
-                MapTheme.current.travelled
+                theme.travelled
                 0.6
-                MapTheme.current.route
+                theme.route
             })
             .lineBorderGradient(Exp(.interpolate) {
                 Exp(.linear); Exp(.lineProgress)
                 0.35
-                MapTheme.current.travelled
+                theme.travelled
                 0.6
-                MapTheme.current.routeEdge
+                theme.routeEdge
             })
             .lineBorderWidth(1.6)
             .lineWidth(Self.roadWidth(1))
@@ -256,9 +271,9 @@ struct DriveMapView: View {
             .lineZOffset(Self.slope)
             .slot(.middle)
         LineLayer(id: ID.routeLine, source: ID.route)
-            .lineColor(MapTheme.current.route)
+            .lineColor(theme.route)
             .lineWidth(Self.roadWidth(1))
-            .lineBorderColor(MapTheme.current.routeEdge)
+            .lineBorderColor(theme.routeEdge)
             .lineBorderWidth(1.6)
             .lineJoin(.miter) // une jointure ronde se superpose et raie les parties translucides
             .lineEmissiveStrength(1)
@@ -274,7 +289,7 @@ struct DriveMapView: View {
             .minZoom(15.5)
             .slot(.middle)
         LineLayer(id: "arrow-edge", source: ID.arrows)
-            .lineColor(MapTheme.current.routeEdge)
+            .lineColor(theme.routeEdge)
             .lineWidth(2)
             .lineJoin(.round)
             .lineEmissiveStrength(1)
@@ -375,12 +390,12 @@ struct DriveMapView: View {
     // MARK: Panneaux
 
     @MapContentBuilder private var signs: some MapContent {
-        StyleImage(id: "glow", image: MapBadges.glow)
-        StyleImage(id: "puck", image: MapBadges.puck)
+        StyleImage(id: "glow", image: MapBadges.glow(theme))
+        StyleImage(id: "puck", image: MapBadges.puck(theme))
         StyleImage(id: "signal", image: MapBadges.signal)
         StyleImage(id: "speed-camera", image: MapBadges.speedCamera)
-        StyleImage(id: "park", image: MapBadges.park)
-        StyleImage(id: "side-street", image: MapBadges.sideStreet)
+        StyleImage(id: "park", image: MapBadges.park(theme))
+        StyleImage(id: "side-street", image: MapBadges.sideStreet(theme))
         StyleImage(id: "destination", image: MapBadges.destination)
 
         SymbolLayer(id: "parks", source: "streets")
@@ -394,8 +409,8 @@ struct DriveMapView: View {
             .textMaxWidth(8)
             .textAnchor(.top)
             .textOffset(x: 0, y: 1)
-            .textColor(MapTheme.current.parkText)
-            .textHaloColor(MapTheme.current.ground)
+            .textColor(theme.parkText)
+            .textHaloColor(theme.ground)
             .textHaloWidth(1.4)
             .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
@@ -416,13 +431,13 @@ struct DriveMapView: View {
             .textRotationAlignment(.viewport)
             .textPitchAlignment(.viewport)
             .textPadding(80)
-            .textColor(MapTheme.current.sideStreetText)
+            .textColor(theme.sideStreetText)
             .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
 
         points("signals", controller.path?.signals ?? [], image: "signal", minZoom: 15.5, overlap: false)
         points("cameras", controller.path?.cameras ?? [], image: "speed-camera", minZoom: 13)
-        points("end", controller.path?.coordinates.suffix(1) ?? [], image: "destination", minZoom: 0)
+        points("end", controller.path?.coordinates.suffix(1) ?? [], image: "destination", minZoom: 9)
 
         GeoJSONSource(id: ID.turns).data(.featureCollection(FeatureCollection(features: [])))
         SymbolLayer(id: "turn-bubbles", source: ID.turns)

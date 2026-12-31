@@ -33,6 +33,7 @@ final class MapScene {
     private static let clearance = 0.4
 
     private let map: MapboxMap
+    private let theme: MapTheme
     private var city: CityScene?
     private var ground: GroundScene?
     private var water: WaterScene?
@@ -70,8 +71,9 @@ final class MapScene {
     private var settling: Task<Void, Never>?
     private var registeredImages: Set<String> = []
 
-    init(map: MapboxMap, controller: DriveController, size: CGSize) {
+    init(map: MapboxMap, controller: DriveController, theme: MapTheme, size: CGSize) {
         self.map = map
+        self.theme = theme
         path = controller.path
         plane = controller.plane
         self.controller = controller
@@ -80,10 +82,10 @@ final class MapScene {
         height = size.height
         // Voiture au tiers bas de l'écran : on voit loin devant.
         padding = UIEdgeInsets(top: size.height * 0.36, left: 0, bottom: 0, right: 0)
-        attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table(MapTheme.current.palette))) }
+        attempt { try map.setStyleImportColorTheme(importId: "basemap", colorTheme: ColorTheme(uiimage: MapPalette.table(theme.palette))) }
         attempt { ground = try GroundScene(map: map, plane: plane) }
         attempt { streets = try StreetScene(map: map, plane: plane) }
-        streets?.onKerbs = { [weak self] in self?.controller?.use($0) }
+        streets?.onKerbs = { [weak self] in self?.whenShown?.use($0) }
         attempt { water = try WaterScene(map: map) }
         attempt { city = try CityScene(map: map, plane: plane) }
         attempt { try FarScene.add(to: map, below: ID.glowLayer) }
@@ -96,10 +98,21 @@ final class MapScene {
         return .init(center: state.center, zoom: state.zoom, bearing: state.bearing, pitch: state.pitch)
     }
 
+    /// Une carte qui se prépare ne connaît encore que des bouts de rues : elle ne guide pas la voiture.
+    private var whenShown: DriveController? { controller?.scene === self ? controller : nil }
+
+    /// Se cale sur l'autre carte, quand l'utilisateur explore librement.
+    func show(_ view: CameraRig.View) {
+        map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch))
+        ground?.update()
+        city?.lookAround()
+        streets?.update { [city] in city?.buildings ?? [] }
+    }
+
     func draw(_ frame: DriveEngine.Frame, rig: CameraRig, style: CarStyle) {
         last = (frame, rig, style)
         if abs(frame.distance - lastHeightDistance) > 25 { readHeights(around: frame.distance) }
-        roads?.update(around: plane.point(frame.car.coordinate)) { [weak self] in self?.controller?.use($0) }
+        roads?.update(around: plane.point(frame.car.coordinate)) { [weak self] in self?.whenShown?.use($0) }
         var look = Look(distance: frame.distance, bearing: frame.car.bearing, presence: rig.carPresence, style: style,
                         nudge: nudge, heights: heightsVersion, zoom: 0, street: frame.street)
         attempt {
@@ -216,7 +229,7 @@ final class MapScene {
         feature.properties = ["bearing": .number(frame.car.bearing),
                               "height": .number(carHeight ?? 0),
                               "glow": .number(0.45 * glow * rig.carPresence),
-                              "street": .string(street.isEmpty ? "" : register("street-\(street)") { MapBadges.street(StreetName.short(street)) })]
+                              "street": .string(street.isEmpty ? "" : register("street-\(street)") { MapBadges.street(StreetName.short(street), theme) })]
         map.updateGeoJSONSource(withId: ID.position, geoJSON: .feature(feature))
     }
 
@@ -263,7 +276,7 @@ final class MapScene {
             // Seulement les deux prochains virages, pour ne pas charger la carte.
             map.updateGeoJSONSource(withId: ID.turns, geoJSON: .featureCollection(FeatureCollection(features: turns.prefix(2).map { step in
                 var feature = Feature(geometry: .point(Point(plane.coordinate(path.point(at: step.distance)))))
-                feature.properties = ["image": .string(register("turn-\(step.label)") { MapBadges.turn(step.label) })]
+                feature.properties = ["image": .string(register("turn-\(step.label)") { MapBadges.turn(step.label, theme) })]
                 return feature
             })))
         }
@@ -301,7 +314,7 @@ final class MapScene {
         try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.fading(far: 0, near: Self.hiddenCarOpacity * rig.carPresence))
         try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: Self.fading(far: 1, near: 1 - rig.carPresence))
         try map.setLayerProperty(for: ID.streetLayer, property: "icon-opacity", value: Self.fading(far: 0, near: rig.carPresence))
-        let color = MapTheme.current.routeFlat.mixed(with: MapTheme.current.route, rig.carPresence)
+        let color = theme.routeFlat.mixed(with: theme.route, rig.carPresence)
         try map.setLayerProperty(for: ID.routeLine, property: "line-color", value: StyleColor(color).rawValue)
     }
 

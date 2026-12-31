@@ -3,9 +3,9 @@ import UIKit
 /// Repeint les modèles 3D (arbres, toits, mobilier) aux couleurs du thème, sans multiplier les fichiers.
 @MainActor
 enum ModelPaint {
-    static func url(_ name: String) -> URL? {
+    static func url(_ name: String, _ theme: MapTheme) -> URL? {
         guard let original = Bundle.main.url(forResource: name, withExtension: "glb") else { return nil }
-        let colors = MapTheme.current.materials
+        let colors = theme.materials
         guard !colors.isEmpty, let data = try? Data(contentsOf: original), let painted = painted(data, colors) else { return original }
         // Un nom par combinaison de couleurs : la carte garde en mémoire les modèles déjà lus.
         let key = colors.sorted { $0.key < $1.key }.reduce(5381) { ($0 &* 33) ^ $1.value } & 0xFFFFFF

@@ -46,7 +46,7 @@ final class CityScene {
         self.map = map
         self.plane = plane
         for name in Self.roofModels {
-            if let url = ModelPaint.url(name) {
+            if let url = ModelPaint.url(name, .current) {
                 try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
             }
         }

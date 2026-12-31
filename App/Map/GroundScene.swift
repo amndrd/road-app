@@ -26,7 +26,7 @@ final class GroundScene {
         }
         try map.addLayer(with: Self.hedges, layerPosition: .below(MapScene.ID.buildings))
         for name in Self.models {
-            if let url = ModelPaint.url(name) {
+            if let url = ModelPaint.url(name, .current) {
                 try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
             }
         }

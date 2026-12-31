@@ -22,6 +22,8 @@ final class DriveController {
     @ObservationIgnored var style: CarStyle { didSet { refresh() } }
 
     @ObservationIgnored weak var scene: MapScene? { didSet { refresh() } }
+    /// Carte d'un autre thème, qui se prépare sous la première.
+    @ObservationIgnored weak var nextScene: MapScene? { didSet { refresh() } }
     @ObservationIgnored weak var touches: MapTouches.TouchView?
     @ObservationIgnored private(set) var rig = CameraRig()
     @ObservationIgnored private var gesture = MapGesture()
@@ -200,6 +202,9 @@ final class DriveController {
     func refresh() {
         scene?.draw(motion.frame, rig: rig, style: style)
         if isFollowing { scene?.follow(motion.frame, rig: rig) }
+        guard let nextScene else { return }
+        nextScene.draw(motion.frame, rig: rig, style: style)
+        if isFollowing { nextScene.follow(motion.frame, rig: rig) } else if let view = scene?.currentView { nextScene.show(view) }
     }
 
     // MARK: Animation

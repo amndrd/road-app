@@ -7,9 +7,10 @@ struct DriveScreen: View {
     let garage: Garage
 
     @State private var isGarageOpen = false
+    @State private var areSettingsOpen = false
 
     var body: some View {
-        DriveMapView(controller: controller)
+        ThemedMap(controller: controller)
             .overlay { MapTouches(controller: controller).ignoresSafeArea() }
             .overlay(alignment: .bottomTrailing) { cameraButtons }
             .overlay(alignment: .bottomLeading) { leadingButtons }
@@ -17,6 +18,8 @@ struct DriveScreen: View {
             .overlay(alignment: .top) { if controller.isLive { LocationNotice(status: location.status) } }
             .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
             .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
+            .sheet(isPresented: $areSettingsOpen) { SettingsScreen() }
+            .onDisappear { controller.stop() }
             .onChange(of: garage.style) { _, style in controller.style = style }
             #if DEBUG
             .overlay(alignment: .top) {
@@ -37,6 +40,7 @@ struct DriveScreen: View {
                 if options.object(forKey: "blend") != nil { controller.freeze(blend: options.double(forKey: "blend")) }
                 if options.bool(forKey: "autoplay") { controller.play() }
                 isGarageOpen = options.bool(forKey: "garage")
+                areSettingsOpen = options.bool(forKey: "reglages")
             }
             #endif
     }
@@ -51,6 +55,7 @@ struct DriveScreen: View {
             Button(action: controller.toggle3D) { Text(controller.is3D ? "2D" : "3D").modifier(RoundControl()) }
                 .accessibilityLabel(controller.is3D ? "Passer en 2D" : "Passer en 3D")
         }
+        .buttonStyle(QuietButton())
         .animation(.snappy(duration: 0.25), value: controller.canRecenter)
         .padding(.trailing, 16)
         .padding(.bottom, 34)
@@ -58,6 +63,8 @@ struct DriveScreen: View {
 
     private var leadingButtons: some View {
         VStack(spacing: 10) {
+            Button { areSettingsOpen = true } label: { Image(systemName: "gearshape.fill").modifier(RoundControl()) }
+                .accessibilityLabel("Réglages")
             Button {
                 controller.pause()
                 isGarageOpen = true
@@ -67,6 +74,7 @@ struct DriveScreen: View {
             .accessibilityLabel("Garage")
             placeMenu
         }
+        .buttonStyle(QuietButton())
         .padding(.leading, 16)
         .padding(.bottom, 34)
     }
@@ -80,6 +88,7 @@ struct DriveScreen: View {
         Button(action: controller.toggle) {
             Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill").modifier(RoundControl())
         }
+        .buttonStyle(QuietButton())
         .accessibilityLabel(controller.isPlaying ? "Pause" : "Lecture")
         .padding(.bottom, 34)
     }
@@ -93,5 +102,12 @@ private struct RoundControl: ViewModifier {
             .frame(width: 48, height: 48)
             .background(Color(uiColor: MapTheme.current.control).opacity(0.88), in: Circle())
             .overlay(Circle().stroke(Color(uiColor: MapTheme.current.controlText).opacity(0.14), lineWidth: 1))
+    }
+}
+
+/// Nos boutons ont déjà leur propre forme : ce style évite qu'iOS en ajoute une autre par-dessus.
+struct QuietButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

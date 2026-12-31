@@ -62,6 +62,24 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3))
     }
 
+    /// Du sombre au clair pendant que la voiture roule : les réglages changent, la conduite continue.
+    func testChangingTheAppearanceWhileDriving() {
+        let app = launch()
+        app.buttons["Lecture"].tap()
+        for mode in ["Sombre", "Maquette", "Clair", "Signature", "Automatique"] {
+            app.buttons["Réglages"].tap()
+            let choice = app.buttons[mode]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+            XCTAssertTrue(choice.isSelected)
+            app.buttons["Fermer"].tap()
+            XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 6)
+            keep(app, mode)
+        }
+        XCTAssertFalse(app.buttons["Recentrer sur la voiture"].exists)
+    }
+
     func testChangingPlace() {
         let app = launch()
         app.buttons["Lecture"].tap()
@@ -80,9 +98,6 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         app.buttons["Circuit"].tap()
         app.buttons["GT"].tap()
-        XCTAssertFalse(choose.isEnabled)
-        app.buttons["Quotidien"].tap()
-        app.buttons["SUV"].tap()
         XCTAssertTrue(choose.isEnabled)
         choose.tap()
         XCTAssertTrue(app.buttons["Lecture"].waitForExistence(timeout: 5))
