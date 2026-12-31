@@ -3,16 +3,13 @@ import UIKit
 extension MapTheme {
     static let night = MapTheme()
 
-    static var atLaunch: MapTheme {
-        #if DEBUG
-        // Option de lancement : « -theme ivoire ».
-        if let name = UserDefaults.standard.string(forKey: "theme"), let theme = drafts[name] { return theme }
-        #endif
-        return night
-    }
+    #if DEBUG
+    /// Option de lancement : « -theme ivoire », pour les captures.
+    static let forced = UserDefaults.standard.string(forKey: "theme").flatMap { drafts[$0] }
+    #endif
 
     /// Ce que toutes les versions de jour partagent : lumière franche, vitres éteintes, étiquettes foncées.
-    private static func day(_ name: String, _ adjust: (inout MapTheme) -> Void) -> MapTheme {
+    static func day(_ name: String, _ adjust: (inout MapTheme) -> Void) -> MapTheme {
         var theme = MapTheme()
         theme.name = name
         theme.isDark = false
@@ -50,14 +47,24 @@ extension MapTheme {
         theme.hillAccent = UIColor(hex: 0xA9B8A6)
         theme.palette.isDark = false
         adjust(&theme)
+        theme.keepOwnColors()
         return theme
     }
 
+    /// Protège les couleurs de la carte données à Mapbox contre les remplacements de `MapPalette`.
+    mutating func keepOwnColors() {
+        palette.kept = [land, footprint, street, road, trunk, motorway, water, greenspace].map { color in
+            var (r, g, b, a) = (CGFloat.zero, CGFloat.zero, CGFloat.zero, CGFloat.zero)
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return (Double(r), Double(g), Double(b))
+        }
+    }
+
     #if DEBUG
-    static let drafts: [String: MapTheme] = Dictionary(uniqueKeysWithValues: [night, ivory, mist, sunny].map { ($0.name, $0) })
+    static let drafts: [String: MapTheme] = Dictionary(uniqueKeysWithValues: [night, ivory, mist, sunny, classicDay, classicNight, minimalDay, minimalNight, paperDay, paperNight].map { ($0.name, $0) })
     #endif
 
-    private static func colors(_ values: Int...) -> [UIColor] { values.map { UIColor(hex: $0) } }
+    static func colors(_ values: Int...) -> [UIColor] { values.map { UIColor(hex: $0) } }
 
     /// Maquette ivoire en plein jour : immeubles blanc cassé, routes gris bleuté.
     static let ivory = day("ivoire") {
@@ -153,7 +160,7 @@ extension MapTheme {
         $0.palette.grey = (0.72, 0.67, 0.60)
     }
 
-    private static func green(_ theme: inout MapTheme, grass: Int, lawn: Int, wood: Int, garden: Int, hedge: Int) {
+    static func green(_ theme: inout MapTheme, grass: Int, lawn: Int, wood: Int, garden: Int, hedge: Int) {
         theme.grass = UIColor(hex: grass)
         theme.lawn = UIColor(hex: lawn)
         theme.greenspace = UIColor(hex: lawn)
@@ -162,12 +169,16 @@ extension MapTheme {
         theme.pitch = UIColor(hex: garden)
         theme.pitchLine = .white
         theme.hedge = UIColor(hex: hedge)
-        theme.materials = ["Leaf": hedge, "LeafTop": lawn, "LeafDark": hedge - 0x141410, "Grass": grass, "Bark": 0xA98A70,
+        theme.materials = ["Leaf": hedge, "LeafTop": lawn, "LeafDark": darker(hedge), "Grass": grass, "Bark": 0xA98A70,
                            "Bloom": 0xE9B7C8, "BloomTop": 0xF6D5DF, "Petal": 0xF2B8C6, "Petal2": 0xF6DB8E,
                            "Unit": 0xD9DCE2, "UnitDark": 0xA3AAB8, "Wood": 0xC9A888, "Stone": 0xD8D6D0, "Water": 0x9AD3EE]
     }
 
-    private static func water(_ theme: inout MapTheme, deep: Int, shallow: Int, shore: Int) {
+    private static func darker(_ hex: Int) -> Int {
+        [16, 8, 0].reduce(0) { $0 | ((((hex >> $1) & 0xFF) * 82 / 100) << $1) }
+    }
+
+    static func water(_ theme: inout MapTheme, deep: Int, shallow: Int, shore: Int) {
         theme.water = UIColor(hex: deep)
         theme.farWater = UIColor(hex: deep)
         theme.shallow = UIColor(hex: shallow)

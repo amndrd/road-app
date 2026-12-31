@@ -37,6 +37,36 @@ final class MapThemeTests: XCTestCase {
         XCTAssertTrue(day.replace(red: 1, green: 1, blue: 1) == (1, 1, 1))
     }
 
+    /// Chaque style se lit bien, de jour comme de nuit : textes, boutons et itinéraire sur la route.
+    func testEveryStyleIsReadable() {
+        var names: Set<String> = []
+        for look in MapLook.allCases {
+            for theme in [look.theme(isDay: true), look.theme(isDay: false)] {
+                XCTAssertTrue(names.insert(theme.name).inserted, "Deux thèmes portent le nom \(theme.name).")
+                XCTAssertEqual([theme.buildings.count, theme.roofs.count, theme.volumes.count], [4, 4, 4], theme.name)
+                XCTAssertGreaterThan(contrast(theme.controlText, theme.control), 7, "\(theme.name) : boutons")
+                XCTAssertGreaterThan(contrast(.white, theme.currentStreet), 4, "\(theme.name) : rue actuelle")
+                XCTAssertGreaterThan(contrast(theme.turnBubbleText, theme.turnBubble), 4.5, "\(theme.name) : virage")
+                XCTAssertGreaterThan(contrast(theme.sideStreetText, theme.sideStreet), 4.5, "\(theme.name) : rue voisine")
+                XCTAssertGreaterThan(contrast(theme.placeText, theme.land), 4.5, "\(theme.name) : villes")
+                XCTAssertGreaterThan(contrast(theme.onAccent, theme.route), 3, "\(theme.name) : bouton principal")
+                XCTAssertGreaterThan(contrast(theme.route, theme.street), 1.5, "\(theme.name) : itinéraire")
+            }
+        }
+    }
+
+    /// Contraste entre deux couleurs, de 1 à 21, selon la règle des pages web accessibles.
+    private func contrast(_ a: UIColor, _ b: UIColor) -> Double {
+        func light(_ color: UIColor) -> Double {
+            var (r, g, b, alpha) = (CGFloat.zero, CGFloat.zero, CGFloat.zero, CGFloat.zero)
+            color.getRed(&r, green: &g, blue: &b, alpha: &alpha)
+            let parts = [r, g, b].map { c in c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+        }
+        let values = [light(a), light(b)].sorted()
+        return (values[1] + 0.05) / (values[0] + 0.05)
+    }
+
     private func number(_ data: Data, _ at: Int) -> Int { (0..<4).reduce(0) { $0 | Int(data[at + $1]) << (8 * $1) } }
     private func shapes(_ data: Data) -> Data { Data(data.dropFirst(20 + number(data, 12))) }
 

@@ -38,20 +38,45 @@ enum MapPalette {
         var yellow: Tone = (0.55, 0.62, 0.84)
         /// Aéroports : Mapbox impose un bleu vif, qu'on prendrait pour de l'eau.
         var airport: Tone = (0.224, 0.275, 0.447)
+        /// Mapbox calcule la couleur des aéroports en saturant celle du sol : chaque style indique ce que cela donne chez lui.
+        var airportSource: Tone?
         var hedge: Tone = (0.08, 0.43, 0.44)
+        /// De nuit, teinte du feuillage et des parcs de Mapbox.
+        var foliage: Tone = (0.10, 0.62, 0.60)
         /// Teinte des bords de ponts et des autres gris.
         var grey: Tone = (0.14, 0.19, 0.40)
         /// De jour, bords beiges des autoroutes et des ponts : fondus dans la route, pour ne pas dessiner de bordure.
         var edge: Tone?
+        /// Couleurs que le thème donne lui-même à la carte : elles traversent la table sans changer.
+        var kept: [Tone] = []
+
+        /// La table a 32 paliers : on protège aussi les paliers voisins, sinon les mélanges teinteraient la couleur.
+        private func isKept(_ r: Double, _ g: Double, _ b: Double) -> Bool { kept.contains { Self.gap($0, (r, g, b)) < Self.reach } }
+
+        /// Diagonale d'un palier de la table.
+        private static let reach = 0.057
+
+        private static func gap(_ a: Tone, _ b: Tone) -> Double {
+            ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) + (a.2 - b.2) * (a.2 - b.2)).squareRoot()
+        }
 
         func replace(red r: Double, green g: Double, blue b: Double) -> Tone {
             let high = max(r, g, b), low = min(r, g, b)
             let saturation = high > 0 ? (high - low) / high : 0
+            if let airportSource {
+                // Dans les styles gris, sol et aéroport se ressemblent : le plus proche l'emporte.
+                let gap = Self.gap(airportSource, (r, g, b))
+                if gap < Self.reach, !kept.contains(where: { Self.gap($0, (r, g, b)) < gap }) { return airport }
+            }
             if !isDark {
                 // Terrain d'aéroport : un bleu très pâle, qui ferait penser à de l'eau.
                 if b == high, high > 0.94, (0.08...0.22).contains(saturation) { return airport }
+                if isKept(r, g, b) { return (r, g, b) }
                 if let edge, high < 0.98, high > 0.6, saturation < 0.35, r >= b - 0.01, r >= g - 0.01 { return edge }
             }
+            if isDark, isKept(r, g, b) { return (r, g, b) }
+            // Styles de nuit : les haies y arrivent presque noires.
+            if isDark, !kept.isEmpty, high < 0.3, saturation < 0.12 || g == high { return hedge }
             if saturation < 0.12 {
                 if high > 0.98 { return marking }
                 if isDark { return (grey.0 * high, grey.1 * high, grey.2 * high) }
@@ -65,7 +90,7 @@ enum MapPalette {
             // Haies au sol : Mapbox assombrit la couleur des parcs jusqu'au noir.
             if isDark ? b == high && high < 0.3 && g > 2 * r : high < 0.45 && g == high { return hedge }
             guard b < high else { return (r, g, b) }
-            if isDark, g >= r { return (0.10 * high, 0.62 * high, 0.60 * high) } // feuillage : vert canard
+            if isDark, g >= r { return (foliage.0 * high, foliage.1 * high, foliage.2 * high) }
             if g > 0.7 * r, r > 0.6, isDark || saturation > 0.35 && r >= g { return yellow }
             return (r, g, b)
         }

@@ -4,8 +4,8 @@ import UIKit
 /// Toutes les couleurs de la carte et de ses boutons. Les valeurs par défaut forment le thème de nuit,
 /// relevé sur la vidéo de référence ; les autres thèmes ne redéfinissent que ce qui change (voir `MapThemes`).
 struct MapTheme {
-    /// Thème affiché.
-    @MainActor static var current = MapTheme.atLaunch
+    /// Thème choisi. Les écrans qui le lisent se mettent à jour quand il change.
+    @MainActor static var current: MapTheme { Appearance.shared.theme }
 
     var name = "nuit"
     var isDark = true
