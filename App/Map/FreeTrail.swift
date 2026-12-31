@@ -10,8 +10,8 @@ struct FreeTrail {
         if let last = points.last {
             let gap = (place - last.place).length
             if gap < Self.spacing { return }
-            // La position a sauté, après un tunnel par exemple : on ne trace pas de ligne à travers la ville.
-            if gap > 60 { points = [] }
+            // La position a sauté, après un tunnel ou en se garant : on ne trace pas de ligne à travers la ville.
+            if gap > 10 { points = [] }
         }
         points.append((place, height))
         if Double(points.count) * Self.spacing > Self.longest { points.removeFirst() }
