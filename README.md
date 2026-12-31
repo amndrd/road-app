@@ -46,7 +46,7 @@ blender --background --factory-startup --python Tools/make_models.py -- App/Reso
 ```
 
 ## Décor
-L'emprise au sol, la hauteur et les commerces viennent de la carte. Les façades, les toits et le mobilier des parcs en sont déduits : ils ne montrent pas la réalité. Un même lieu garde toujours le même décor.
+L'emprise au sol, la hauteur et les commerces viennent de la carte. Les façades, les toits et le mobilier des parcs en sont déduits : ils ne montrent pas la réalité. Un même lieu garde toujours le même décor. Les petites rues dont la carte ignore la vraie largeur sont élargies d'après l'espace entre les façades.
 
 ## Données
 Parcours, feux et radars : © contributeurs OpenStreetMap ([ODbL](https://www.openstreetmap.org/copyright)), via OSRM. Fond de carte : © Mapbox, © OpenStreetMap.
