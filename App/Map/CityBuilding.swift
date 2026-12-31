@@ -85,8 +85,23 @@ struct CityBuilding {
     /// La façade enveloppe le volume simple, toujours présent dessous : ainsi, un immeuble n'est jamais absent.
     static let skin = 0.35
 
+    /// Épaisseur de l'habillage et plus petit décrochement dessiné, en mètres.
+    /// La carte refuse parfois un contour pour un détail infime : on lui en propose alors un autre.
+    static let outlines = [(skin: skin, detail: 0.4), (skin, 1.0), (0.2, 0.5), (0.5, 0.7), (0.12, 0.4)]
+
+    /// Contour habillé, dont chaque mur se souvient de celui du plan.
+    struct Skin {
+        struct Wall { var line: (PlanePoint, PlanePoint), original: (PlanePoint, PlanePoint) }
+        var outline: [PlanePoint]
+        var walls: [Wall]
+    }
+
     /// Deux façades voisines de même hauteur scintilleraient là où elles se touchent.
-    var facadeHeight: Double { height + Self.skin + Double(pick(8, salt: 4)) * 0.02 }
+    /// Dans une rangée, une petite marche distingue aussi chaque maison.
+    var facadeHeight: Double {
+        if ["gabled", "hipped", "mansard"].contains(roof) { return Self.volumeTop(height) + 0.15 + Self.roofRise + Double(pick(3, salt: 4)) * 0.2 }
+        return height + Self.skin + Double(pick(6, salt: 4)) * (design == .row || design == .townhouse ? 0.18 : 0.06)
+    }
 
     /// Mapbox ouvre en vitrine le rez-de-chaussée de toute façade qui part du sol.
     /// Un peu plus haut, il dessine de vrais murs : on ne garde la vitrine que pour les commerces.
@@ -95,6 +110,27 @@ struct CityBuilding {
     static let plinth = 0.6
 
     var hasWindows: Bool { height - base > 3.5 && design != .shed }
+
+    /// Bâtiments entièrement pris dans un autre au moins aussi haut : dessinés deux fois, leurs toits se mélangeraient.
+    static func hidden(_ buildings: some Collection<CityBuilding>) -> Set<Double> {
+        let size = 40.0
+        func cell(_ p: PlanePoint) -> SIMD2<Int> { .init(Int((p.x / size).rounded(.down)), Int((p.y / size).rounded(.down))) }
+        var places: [SIMD2<Int>: [CityBuilding]] = [:]
+        for building in buildings {
+            let box = Outline.Box(around: building.pieces.flatMap(\.outline)), a = cell(box.low), b = cell(box.high)
+            for x in a.x...b.x { for y in a.y...b.y { places[.init(x, y), default: []].append(building) } }
+        }
+        return Set(buildings.filter { small in
+            let center = small.center
+            // Un peu rentrés, pour ne pas confondre un voisin avec un bâtiment englobé.
+            let spots = small.pieces.flatMap(\.outline).map { $0 + (center - $0) * 0.08 } + [center]
+            return (places[cell(center)] ?? []).contains { large in
+                guard large.id != small.id, large.base <= small.base, large.height >= small.height,
+                      large.area > small.area || large.area == small.area && large.id < small.id else { return false }
+                return spots.allSatisfy { p in large.pieces.contains { Outline.contains(p, $0.outline) } }
+            }
+        }.map(\.id))
+    }
 
     /// Hauteur du plus haut immeuble derrière chaque mur.
     static func wallHeights(_ buildings: some Collection<CityBuilding>) -> [WallKey: Double] {
@@ -106,18 +142,39 @@ struct CityBuilding {
     }
 
     /// Un morceau agrandi, sauf du côté des coupes et des voisins au moins aussi hauts.
-    func wrapped(_ piece: Piece, neighbours: [WallKey: Double]) -> Piece {
+    func wrapped(_ piece: Piece, neighbours: [WallKey: Double], attempt: Int = 0) -> Skin {
+        let (thickness, detail) = Self.outlines[min(attempt, Self.outlines.count - 1)]
         let ring = piece.outline, real = Set(piece.walls.map(WallKey.init))
         let growth = ring.indices.map { i -> Double in
             let key = WallKey((ring[i], ring[(i + 1) % ring.count]))
-            return real.contains(key) && (neighbours[key.reversed] ?? 0) < height ? Self.skin : 0
+            return real.contains(key) && (neighbours[key.reversed] ?? 0) < height ? thickness : 0
         }
         let outline = Outline.grown(ring, by: growth)
-        let walls = ring.indices.compactMap { i -> (PlanePoint, PlanePoint)? in
-            let next = (i + 1) % ring.count
-            return real.contains(WallKey((ring[i], ring[next]))) ? (outline[i], outline[next]) : nil
+        // Chaque côté garde le mur d'origine dont il vient.
+        var sides = ring.indices.map { i -> (start: PlanePoint, wall: (PlanePoint, PlanePoint)?, length: Double) in
+            let wall = (ring[i], ring[(i + 1) % ring.count])
+            return (outline[i], real.contains(WallKey(wall)) ? wall : nil, (wall.1 - wall.0).length)
         }
-        return Piece(outline: outline, walls: walls)
+        // La carte refuse en entier un immeuble aux décrochements minuscules : on les efface.
+        var i = 0, kept = 0
+        while kept < sides.count, sides.count > 4 {
+            i %= sides.count
+            let last = (i + sides.count - 1) % sides.count, a = sides[last].start, p = sides[i].start, b = sides[(i + 1) % sides.count].start
+            let way = b - a, off = abs(way.x * (p.y - a.y) - way.y * (p.x - a.x)) / max(way.length, 0.01)
+            if off < detail || (p - a).length < detail {
+                if sides[i].length > sides[last].length { (sides[last].wall, sides[last].length) = (sides[i].wall, sides[i].length) }
+                sides.remove(at: i)
+                i = max(last - 1, 0)
+                kept = 0
+            } else {
+                i += 1
+                kept += 1
+            }
+        }
+        let walls = sides.indices.compactMap { i in
+            sides[i].wall.map { Skin.Wall(line: (sides[i].start, sides[(i + 1) % sides.count].start), original: $0) }
+        }
+        return Skin(outline: sides.map(\.start), walls: walls)
     }
 
     // MARK: Dessin
@@ -146,24 +203,53 @@ struct CityBuilding {
     /// Le même tirage pour toute une rangée.
     private func pickForRow(_ count: Int, salt: UInt64) -> Int { Self.pick(count, salt: salt, from: style?.row ?? id) }
 
-    /// Les toits d'une rangée ont tous la même teinte ; les murs gardent chacun la leur.
-    var roofTint: Int { style?.party == nil ? tint : pickForRow(4, salt: 5) }
-
+    /// Chaque bâtiment a un seul type de toit, qui dépend de sa forme. Mapbox dessine mal une pente sur un contour découpé.
     var roof: String {
-        guard pieces.count == 1, pieces[0].outline.count <= 8 else { return "flat" }
+        guard pieces.count == 1 else { return "flat" }
+        let corners = pieces[0].outline.count
         switch design {
-        case .house: return ["gabled", "hipped", "gabled"][pick(3, salt: 2)]
-        // Seule de son rang, une maison étroite aurait un pignon pointu face à la rue.
-        case .row, .townhouse: return facesStreet ? "parapet" : "gabled"
+        case .house where isRectangular: return ["gabled", "hipped", "gabled"][pick(3, salt: 2)]
+        case .civic where area < 900 && isRectangular: return "hipped"
+        case .old where area < 500 && corners <= 6 && isRectangular: return ["mansard", "parapet"][pickForRow(2, salt: 2)]
+        case .row where !facesStreet && isRectangular, .townhouse where !facesStreet && isRectangular: return "gabled"
+        case .townhouse where isRectangular && pick(4, salt: 7) == 0: return "mansard"
         case .shed: return "flat"
-        case .old where area < 500: return ["mansard", "parapet"][pickForRow(2, salt: 2)]
-        case .civic where area < 900: return "hipped"
-        default: return "parapet"
+        // Le rebord se referme mal sur les petits décrochements.
+        default: return corners <= 12 ? "parapet" : "flat"
         }
     }
 
-    /// Maison en rangée : son toit continue celui de ses voisines.
-    var wantsSharedRoof: Bool { design == .row || design == .townhouse }
+    /// Maison étroite d'une rangée : son toit en pente continue celui de ses voisines. Une rangée haute sur quatre garde ses toits plats.
+    var wantsSharedRoof: Bool {
+        guard style?.party != nil, pieces.count == 1, facesStreet else { return false }
+        return design == .row || design == .townhouse && pickForRow(4, salt: 6) != 0
+    }
+
+    /// Hauteur d'un toit en pente : Mapbox place le faîte à la hauteur demandée et le bas de la pente 2,8 m dessous.
+    static let roofRise = 2.8
+
+    /// Haut du volume simple placé derrière la façade. Une pente doit démarrer plus haut, sinon il la traverse.
+    static func volumeTop(_ height: Double) -> Double { height * 0.98 - 0.5 }
+
+    /// Le contour remplit presque tout son rectangle, orienté selon son plus long mur.
+    private var isRectangular: Bool {
+        let ring = pieces[0].outline
+        guard let i = ring.indices.max(by: { (ring[($0 + 1) % ring.count] - ring[$0]).length < (ring[($1 + 1) % ring.count] - ring[$1]).length }) else { return false }
+        let side = ring[(i + 1) % ring.count] - ring[i], along = side * (1 / max(side.length, 0.01))
+        return area > extent(along: along) * extent(along: PlanePoint(x: -along.y, y: along.x)) * 0.9
+    }
+
+    /// Une maison en rangée sur cinq a une cheminée, posée contre son mur mitoyen.
+    var chimney: [PlanePoint]? {
+        guard design == .row || design == .townhouse, hasFlatRoof, pick(5, salt: 13) == 0, let party = style?.party else { return nil }
+        let across = PlanePoint(x: -party.y, y: party.x), center = center, width = extent(along: across)
+        for side in [1.0, -1] {
+            let spot = center + across * (side * (width / 2 - 1.3))
+            let ring = [(-0.35, -0.6), (0.35, -0.6), (0.35, 0.6), (-0.35, 0.6)].map { spot + across * $0.0 + party * $0.1 }
+            if ring.allSatisfy({ Outline.contains($0, pieces[0].outline) }) { return Outline.signedArea(ring) > 0 ? ring : ring.reversed() }
+        }
+        return nil
+    }
 
     var hasFlatRoof: Bool { roof == "flat" || roof == "parapet" }
 

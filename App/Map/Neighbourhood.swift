@@ -187,138 +187,113 @@ extension CityBuilding {
     }
 }
 
-/// Toit à deux pans posé sur deux ou trois maisons d'une rangée, faîte le long de la rue.
-/// Un toit pour une seule maison étroite aurait son faîte dans l'autre sens : Mapbox le met toujours dans la longueur.
+/// Toit à deux pans commun à deux ou trois maisons étroites d'une rangée, faîte le long de la rue.
+/// Seule, chacune aurait un pignon pointu face à la rue : Mapbox met toujours le faîte dans la longueur.
+/// Les murs des maisons s'arrêtent sous la pente, et le toit les couvre en entier : jamais deux toits mélangés.
 struct SharedRoof {
     var members: Set<Double>
     var outline: [PlanePoint]
-    var base: Double, height: Double
+    /// Haut des murs et faîte.
+    var eaves: Double, height: Double
     var tint: Int
-    fileprivate var party: PlanePoint
-    /// Dans le repère de la rue : le long de la façade (x) et vers le jardin (y).
-    fileprivate var box: Outline.Box
-    var details: [Detail] = []
+    var chimneys: [[PlanePoint]] = []
 
-    /// Cheminée ou lucarne.
-    struct Detail { var outline: [PlanePoint]; var base: Double, height: Double; var tint: Int }
-
-    /// Une cheminée pour une maison sur trois, une lucarne pour une sur quatre : toujours les mêmes pour une maison donnée.
-    fileprivate mutating func dress(_ houses: [CityBuilding]) {
-        let street = party.turned, depth = box.high.y - box.low.y, ridge = min(depth * Self.slope, 1.6)
-        func block(_ x: Double, _ y: Double, _ width: Double, _ length: Double, rise: Double, tint: Int) -> Detail {
-            let corners = [(x, y), (x + width, y), (x + width, y + length), (x, y + length)].map { street * $0.0 + party * $0.1 }
-            return Detail(outline: Outline.signedArea(corners) > 0 ? corners : corners.reversed(), base: base, height: height + rise, tint: tint)
-        }
-        for house in houses where members.contains(house.id) {
-            let own = Outline.Box(around: SharedRoof.flat(house, party: party)), width = own.high.x - own.low.x
-            guard width > 4 else { continue }
-            if house.pick(3, salt: 13) == 0 {
-                details.append(block(own.low.x + 0.3, box.low.y + depth * 0.56, 0.6, 0.9, rise: ridge + 0.6, tint: house.tint))
-            }
-            if house.pick(4, salt: 14) == 0 {
-                // Des deux côtés : la carte ne dit pas lequel donne sur la rue.
-                let x = (own.low.x + own.high.x) / 2 - 0.7, rise = ridge * 0.75
-                for y in [box.low.y + depth * 0.14, box.high.y - depth * 0.14 - 1.5] { details.append(block(x, y, 1.4, 1.5, rise: rise, tint: house.tint)) }
-            }
-        }
-    }
-
-    /// Hauteur du faîte par mètre de profondeur, telle que Mapbox la dessine.
-    private static let slope = 0.12
-
-    /// Maisons alignées en cours de réunion, mesurées le long de la rue (x) et vers le jardin (y).
-    fileprivate struct Run {
+    /// Maisons alignées, mesurées le long de la rue (x) et vers le jardin (y).
+    private struct Run {
         var party: PlanePoint
         var houses: [CityBuilding]
         var box: Outline.Box
         var low: Double, high: Double
+
+        init(party: PlanePoint, houses: [CityBuilding], box: Outline.Box, low: Double, high: Double) {
+            (self.party, self.houses, self.box, self.low, self.high) = (party, houses, box, low, high)
+        }
+
+        init(_ house: CityBuilding, party: PlanePoint) {
+            self.init(party: party, houses: [house], box: SharedRoof.box(house, party), low: house.height, high: house.height)
+        }
     }
 
-    /// Longueur et profondeur d'une maison dans le repère de la rue.
-    fileprivate static func flat(_ building: CityBuilding, party: PlanePoint) -> [PlanePoint] {
+    private static func box(_ building: CityBuilding, _ party: PlanePoint) -> Outline.Box {
         let street = party.turned
-        return building.pieces[0].outline.map { PlanePoint(x: $0.x * street.x + $0.y * street.y, y: $0.x * party.x + $0.y * party.y) }
+        return .init(around: building.pieces[0].outline.map { PlanePoint(x: $0.x * street.x + $0.y * street.y, y: $0.x * party.x + $0.y * party.y) })
     }
 
-    /// Les rangées s'arrêtent aux virages, aux décalages et aux changements de hauteur.
     static func over(_ buildings: some Collection<CityBuilding>) -> [SharedRoof] {
-        let houses = buildings.filter { $0.style?.party != nil && $0.pieces.count == 1 && $0.wantsSharedRoof }
+        let houses = buildings.filter(\.wantsSharedRoof)
         return Dictionary(grouping: houses) { $0.style!.row }.values.flatMap { row -> [SharedRoof] in
+            // Une rangée fait parfois le tour du pâté : on part d'une maison et on cherche ses voisines des deux côtés.
             var left = row.sorted { $0.id < $1.id }, roofs: [SharedRoof] = []
             while let first = left.popLast() {
                 let party = first.style!.party!
-                var run = Run(party: party, houses: [first], box: .init(around: flat(first, party: party)), low: first.height, high: first.height)
-                while let (i, longer) = left.indices.lazy.compactMap({ i in run.adding(left[i]).map { (i, $0) } }).first {
-                    run = longer
-                    left.remove(at: i)
+                var before: [CityBuilding] = [], after = Run(first, party: party), edge = after
+                while let i = left.indices.first(where: { adding(left[$0], to: after) != nil }) {
+                    after = adding(left.remove(at: i), to: after)!
                 }
-                roofs += run.split()
+                while let i = left.indices.first(where: { adding(edge.houses[0], to: Run(left[$0], party: party)) != nil }) {
+                    edge = Run(left.remove(at: i), party: party)
+                    before.insert(edge.houses[0], at: 0)
+                }
+                roofs += split(before + after.houses, party: party)
             }
             return roofs
         }
     }
-}
 
-private extension SharedRoof.Run {
-    /// La rangée allongée d'une maison, si elle la prolonge vraiment.
-    func adding(_ house: CityBuilding) -> Self? {
-        guard let other = house.style?.party, abs(other.x * party.x + other.y * party.y) > 0.99 else { return nil }
-        let next = Outline.Box(around: SharedRoof.flat(house, party: party))
-        let touches = abs(next.low.x - box.high.x) < 1 || abs(box.low.x - next.high.x) < 1
-        let isAligned = abs(next.low.y - box.low.y) < 1.5 || abs(next.high.y - box.high.y) < 1.5
-        let (low, high) = (min(low, house.height), max(high, house.height))
-        let (front, back) = (max(box.low.y, next.low.y), min(box.high.y, next.high.y))
-        guard touches, isAligned, high - low < 1.2, back - front > 5 else { return nil }
-        let whole = Outline.Box(low: PlanePoint(x: min(box.low.x, next.low.x), y: front), high: PlanePoint(x: max(box.high.x, next.high.x), y: back))
-        return .init(party: party, houses: houses + [house], box: whole, low: low, high: high)
+    /// Le toit s'arrête dès qu'une maison est décalée ou d'une autre hauteur.
+    /// Un côté doit être aligné ; de l'autre, une annexe peut dépasser : plate, elle reste sous le bas de la pente.
+    private static func adding(_ house: CityBuilding, to run: Run) -> Run? {
+        guard let other = house.style?.party, abs(other.x * run.party.x + other.y * run.party.y) > 0.99 else { return nil }
+        let next = box(house, run.party), (low, high) = (min(run.low, house.height), max(run.high, house.height))
+        let front = abs(next.low.y - run.box.low.y), back = abs(next.high.y - run.box.high.y)
+        guard abs(next.low.x - run.box.high.x) < 0.8, min(front, back) < 1.2, max(front, back) < 7, high - low < 1.6 else { return nil }
+        return Run(party: run.party, houses: run.houses + [house],
+                   box: .init(low: .init(x: run.box.low.x, y: max(run.box.low.y, next.low.y)), high: .init(x: next.high.x, y: min(run.box.high.y, next.high.y))),
+                   low: low, high: high)
     }
 
-    /// Une vraie rue n'a pas un seul long toit : on change de teinte et un peu de hauteur toutes les deux ou trois maisons.
-    func split() -> [SharedRoof] {
-        guard var roof = roof else { return [] }
-        let party = party
-        let ordered = houses.sorted { Outline.Box(around: SharedRoof.flat($0, party: party)).low.x < Outline.Box(around: SharedRoof.flat($1, party: party)).low.x }
-        var groups: [Self] = [], current: Self?
-        for house in ordered {
-            current = current.map { $0.adding(house) ?? $0 } ?? Self(party: party, houses: [house], box: .init(around: SharedRoof.flat(house, party: party)),
-                                                                     low: house.height, high: house.height)
-            if let group = current, group.houses.count >= 2 + ordered[0].pick(2, salt: UInt64(20 + groups.count)), group.roof != nil {
-                groups.append(group)
-                current = nil
-            }
+    /// Une vraie rue n'a pas un seul long toit : on change de teinte toutes les deux ou trois maisons.
+    private static func split(_ houses: [CityBuilding], party: PlanePoint) -> [SharedRoof] {
+        var groups: [Run] = [], current: Run?
+        for house in houses {
+            let group = current.flatMap { adding(house, to: $0) } ?? Run(house, party: party)
+            current = group
+            if group.houses.count >= 2 + house.pick(2, salt: 20), roof(group, tint: 0) != nil { groups.append(group); current = nil }
         }
-        // La dernière maison, seule, rejoint le toit d'à côté.
+        // Les dernières maisons rejoignent le toit d'à côté si elles ne peuvent pas en porter un.
         if let rest = current {
-            if rest.roof != nil { groups.append(rest) } else if let last = groups.popLast() {
-                groups.append(rest.houses.reduce(last) { $0.adding($1) ?? $0 })
+            if roof(rest, tint: 0) != nil { groups.append(rest) } else if let last = groups.last,
+                let longer = rest.houses.reduce(last as Run?, { run, house in run.flatMap { adding(house, to: $0) } }) {
+                groups[groups.count - 1] = longer
             }
         }
-        let parts = groups.compactMap(\.roof)
-        // Si le découpage laisse une maison sans toit, on garde le toit commun.
-        guard Set(parts.flatMap(\.members)) == roof.members else { roof.dress(ordered); return [roof] }
-        var tint = ordered[0].tint
-        return parts.enumerated().map { i, part in
-            var part = part
-            let lead = ordered.first { part.members.contains($0.id) }!
-            if i > 0 { tint = (tint + 1 + lead.pick(3, salt: 11)) % 4 }
-            part.tint = tint
-            part.height += Double(lead.pick(3, salt: 12)) * 0.3
-            part.dress(ordered)
-            return part
+        var tint = houses[0].tint
+        return groups.enumerated().compactMap { i, group in
+            if i > 0 { tint = (tint + 1 + group.houses[0].pick(3, salt: 11)) % 4 }
+            return roof(group, tint: tint)
         }
     }
 
-    var roof: SharedRoof? {
-        let width = box.high.x - box.low.x, depth = box.high.y - box.low.y
-        guard width > depth * 1.05, depth > 5 else { return nil }
-        // Le toit ne doit jamais flotter au-dessus d'un vide.
-        let covered = houses.reduce(0) { $0 + Outline.area(Outline.clipped(SharedRoof.flat($1, party: party), to: box)) }
+    private static func roof(_ run: Run, tint: Int) -> SharedRoof? {
+        let box = run.box, width = box.high.x - box.low.x, depth = box.high.y - box.low.y
+        guard width > depth * 1.05, depth > 6 else { return nil }
+        let street = run.party.turned
+        func ring(_ low: PlanePoint, _ high: PlanePoint) -> [PlanePoint] {
+            let corners = [(low.x, low.y), (high.x, low.y), (high.x, high.y), (low.x, high.y)].map { street * $0.0 + run.party * $0.1 }
+            return Outline.signedArea(corners) > 0 ? corners : corners.reversed()
+        }
+        // Le toit ne doit jamais flotter au-dessus d'un vide, ni une maison en dépasser.
+        let outline = ring(box.low, box.high)
+        let covered = run.houses.reduce(0) { sum, house in
+            sum + Outline.area(Outline.clipped(house.pieces[0].outline.map { PlanePoint(x: $0.x * street.x + $0.y * street.y, y: $0.x * run.party.x + $0.y * run.party.y) }, to: box))
+        }
         guard covered > width * depth * 0.9 else { return nil }
-        let street = party.turned
-        let corners = [(box.low.x, box.low.y), (box.high.x, box.low.y), (box.high.x, box.high.y), (box.low.x, box.high.y)]
-            .map { street * $0.0 + party * $0.1 }
-        return SharedRoof(
-            members: Set(houses.map(\.id)), outline: Outline.signedArea(corners) > 0 ? corners : corners.reversed(),
-            base: low, height: high + CityBuilding.skin + 0.2, tint: houses[0].roofTint, party: party, box: box)
+        let step = Double(run.houses[0].pick(3, salt: 12)) * 0.25, eaves = CityBuilding.volumeTop(run.high) + 0.4 + step
+        let middle = (box.low.y + box.high.y) / 2
+        let chimneys = run.houses.filter { $0.pick(3, salt: 13) == 0 }.map { house in
+            let x = max(self.box(house, run.party).low.x, box.low.x) + 0.5
+            return ring(.init(x: x, y: middle + 0.4), .init(x: x + 0.7, y: middle + 1.6))
+        }
+        return SharedRoof(members: Set(run.houses.map(\.id)), outline: outline, eaves: eaves, height: eaves + CityBuilding.roofRise, tint: tint, chimneys: chimneys)
     }
 }

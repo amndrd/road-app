@@ -41,7 +41,7 @@ final class NeighbourhoodTests: XCTestCase {
         XCTAssertEqual(all[3]?.facadeBase, 0)
     }
 
-    /// Le toit suit la rue, mais change de teinte et de hauteur toutes les deux ou trois maisons.
+    /// Le toit suit la rue et change de teinte toutes les deux ou trois maisons. Rien ne traverse la pente.
     func testARowHasVariedRoofsAlongTheStreet() throws {
         for count in 2...12 {
             let all = styled((0..<count).map { house(Double($0 + 1), x: Double($0) * 6) })
@@ -50,21 +50,26 @@ final class NeighbourhoodTests: XCTestCase {
             for roof in roofs {
                 let box = Outline.Box(around: roof.outline)
                 XCTAssertGreaterThan(box.high.x - box.low.x, box.high.y - box.low.y, "faîte le long de la rue")
-                XCTAssertLessThanOrEqual(roof.members.count, 4)
-                XCTAssertTrue(roof.details.allSatisfy { $0.outline.allSatisfy(box.widened(by: 0.01).contains) }, "rien ne dépasse")
+                XCTAssertGreaterThan(roof.eaves, CityBuilding.volumeTop(6), "le volume simple reste sous la pente")
+                XCTAssertTrue(roof.chimneys.allSatisfy { $0.allSatisfy(box.widened(by: 0.01).contains) })
             }
             for (a, b) in zip(roofs, roofs.dropFirst()) { XCTAssertNotEqual(a.tint, b.tint) }
         }
     }
 
-    /// Une extension à l'arrière reste plate : le toit ne couvre que la profondeur commune.
-    func testTheRoofStopsWhereARowBreaks() throws {
-        let deep = styled([house(1, x: 0), house(2, x: 6, depth: 16), house(3, x: 12)])
-        let box = Outline.Box(around: try XCTUnwrap(SharedRoof.over(deep.values).first).outline)
-        XCTAssertEqual(box.high.y - box.low.y, 11, accuracy: 0.01)
+    /// Une maison plus profonde ou plus haute garde son propre toit au lieu de se mélanger à celui des voisines.
+    func testAHouseThatDiffersKeepsItsOwnRoof() {
+        let deep = styled((0..<7).map { house(Double($0 + 1), x: Double($0) * 6, depth: $0 == 3 ? 20 : 11) })
+        XCTAssertFalse(SharedRoof.over(deep.values).contains { $0.members.contains(4) })
+        XCTAssertEqual(deep[4]?.roof, "parapet")
         let steps = styled((0..<6).map { house(Double($0 + 1), x: Double($0) * 6, height: $0 < 3 ? 6 : 9) })
-        XCTAssertTrue(SharedRoof.over(steps.values).allSatisfy { $0.members.isSubset(of: [1, 2, 3]) || $0.members.isSubset(of: [4, 5, 6]) }, "deux hauteurs, deux toits")
+        XCTAssertTrue(SharedRoof.over(steps.values).allSatisfy { $0.members.isSubset(of: [1, 2, 3]) || $0.members.isSubset(of: [4, 5, 6]) })
         XCTAssertTrue(SharedRoof.over(styled([house(1, x: 0, width: 12)]).values).isEmpty)
+    }
+
+    func testABuildingInsideAnotherIsDrawnOnce() {
+        let all = [house(1, x: 0, width: 20, depth: 20, height: 12), house(2, x: 5, width: 8, depth: 8, y: 5, height: 11), house(3, x: 20)]
+        XCTAssertEqual(CityBuilding.hidden(all), [2])
     }
 
     /// Les voisins arrivent au fil de la route : ce qui est déjà dessiné ne change plus.

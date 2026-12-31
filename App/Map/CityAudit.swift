@@ -41,7 +41,7 @@ final class CityAudit {
             if checks > Self.warmUp { mostMissing = max(mostMissing, missing) }
             report = "relevés \(checks) immeubles \(mostSeen) absents \(mostMissing) "
                 + "visibles \(seen.count) façades \(facades.intersection(seen.keys).count) coupés \(city.cutBuildings.count) "
-                + "images \(frames) retard \(lateFrames) pire \(Int(longestFrame * 1000))"
+                + "images \(frames) retard \(lateFrames) pire \(Int(longestFrame * 1000)) zoom \(Int(map.cameraState.zoom * 10))"
             try? await Task.sleep(for: .milliseconds(400))
         }
     }

@@ -97,6 +97,18 @@ final class CityBuildingTests: XCTestCase {
         XCTAssertGreaterThan(a.facadeHeight, a.height)
     }
 
+    /// La carte refuse un immeuble entier pour un décrochement minuscule.
+    func testTinyNotchesAreSmoothedAway() throws {
+        let notched: [PlanePoint] = [.init(x: 0, y: 0), .init(x: 10, y: 0), .init(x: 10, y: 0.2), .init(x: 20, y: 0.2), .init(x: 20, y: 15), .init(x: 0, y: 15)]
+        let a = try XCTUnwrap(building([[notched]], id: 1))
+        for attempt in CityBuilding.outlines.indices {
+            let skin = a.wrapped(a.pieces[0], neighbours: CityBuilding.wallHeights([a]), attempt: attempt)
+            XCTAssertEqual(skin.outline.count, 4)
+            XCTAssertEqual(skin.walls.count, 4)
+            XCTAssertEqual(Outline.area(skin.outline), 300, accuracy: 45)
+        }
+    }
+
     /// Un immeuble à cheval est partagé entre ses carrés, sans mur au milieu.
     func testABuildingOnABorderIsSharedBetweenTiles() throws {
         let plane = LocalPlane(origin: .init(latitude: 47.6, longitude: -122.33))
