@@ -55,6 +55,23 @@ final class MapThemeTests: XCTestCase {
         }
     }
 
+    /// Le nom de la rue actuelle, abrégé par la carte, ne doit pas réapparaître à côté de la voiture.
+    func testTheCurrentStreetIsFoundUnderItsShortName() {
+        for (street, onMap) in [("West 33rd Street", "W 33rd St"), ("Avenue de la Grande Armée", "Av. de la Grande Armée"),
+                                ("Route des Crêtes", "Rte des Crêtes"), ("Rue Royale", "Rue Royale"), ("7th Avenue", "7th Ave")] {
+            XCTAssertTrue(onMap.contains(MapScene.mapName(of: street)), street)
+        }
+        XCTAssertFalse("Rue Rude".contains(MapScene.mapName(of: "Avenue de la Grande Armée")))
+    }
+
+    /// Marquages lisibles sur les routes claires de « Classique », sans teinter la route ni le sol.
+    func testClassicMarkingsStandOut() {
+        let rules = MapTheme.classicDay.palette
+        XCTAssertLessThan(rules.replace(red: 0.87, green: 0.87, blue: 0.87).0, 0.7)
+        XCTAssertGreaterThan(rules.replace(red: 0.953, green: 0.961, blue: 0.973).0, 0.9)
+        XCTAssertGreaterThan(rules.replace(red: 0.867, green: 0.882, blue: 0.906).0, 0.85)
+    }
+
     /// Contraste entre deux couleurs, de 1 à 21, selon la règle des pages web accessibles.
     private func contrast(_ a: UIColor, _ b: UIColor) -> Double {
         func light(_ color: UIColor) -> Double {

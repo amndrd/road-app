@@ -72,6 +72,7 @@ struct DriveMapView: View {
         }
         .ignoresSafeArea()
         .onDisappear { stage.scene = nil }
+        .onChange(of: Appearance.shared.detail) { _, detail in stage.scene?.show(detail) }
     }
 
     /// Une carte qui en remplace une autre s'ouvre au même endroit.
@@ -397,6 +398,29 @@ struct DriveMapView: View {
         StyleImage(id: "park", image: MapBadges.park(theme))
         StyleImage(id: "side-street", image: MapBadges.sideStreet(theme))
         StyleImage(id: "destination", image: MapBadges.destination)
+        ForEvery(MapPlace.allCases, id: \.self) { place in
+            StyleImage(id: place.image, image: MapBadges.place(place, theme))
+        }
+
+        placeLayer("places", from: "poi_label", minZoom: 15)
+            .filter(Exp(.all) {
+                Exp(.match) { Exp(.get) { "maki" }; MapPlace.allCases.flatMap(\.kinds); true; false }
+                // Musées et monuments : les plus connus seulement, sinon chaque statue aurait son étoile.
+                Exp(.any) {
+                    Exp(.match) { Exp(.get) { "maki" }; MapPlace.museum.kinds + MapPlace.monument.kinds; false; true }
+                    Exp(.lte) { Exp(.get) { "filterrank" }; 2 }
+                }
+                Self.awayFromCar
+            })
+            .iconImage(Self.placeImage)
+        // Les arrêts de bus et de tram, trop nombreux, ne sont pas montrés.
+        placeLayer("stations", from: "transit_stop_label", minZoom: 13)
+            .filter(Exp(.all) {
+                Exp(.match) { Exp(.get) { "mode" }; ["rail", "metro_rail"]; true; false }
+                Exp(.match) { Exp(.get) { "stop_type" }; ["station", "stop"]; true; false }
+                Self.awayFromCar
+            })
+            .iconImage(MapPlace.station.image)
 
         SymbolLayer(id: "parks", source: "streets")
             .sourceLayer("poi_label")
@@ -446,6 +470,38 @@ struct DriveMapView: View {
             .iconAnchor(.bottomLeft)
             .iconOffset(x: 6, y: -4)
             .iconAllowOverlap(true)
+            .iconEmissiveStrength(1)
+    }
+
+    private static let placeImage = Exp(.match) {
+        Exp(.get) { "maki" }
+        MapPlace.fuel.kinds; MapPlace.fuel.image
+        MapPlace.charging.kinds; MapPlace.charging.image
+        MapPlace.parking.kinds; MapPlace.parking.image
+        MapPlace.hospital.kinds; MapPlace.hospital.image
+        MapPlace.museum.kinds; MapPlace.museum.image
+        MapPlace.monument.image
+    }
+
+    /// La voiture est au centre de la carte : un nom à cet endroit passerait dessous.
+    private static let awayFromCar = Exp(.gt) { Exp(.abs) { Exp(.distanceFromCenter) }; 0.1 }
+
+    /// Icône et nom d'un repère : ensemble, ou pas du tout.
+    private func placeLayer(_ id: String, from sourceLayer: String, minZoom: Double) -> SymbolLayer {
+        SymbolLayer(id: id, source: "streets")
+            .sourceLayer(sourceLayer)
+            .minZoom(minZoom)
+            .iconPadding(14)
+            .textField(Self.shortName)
+            .textFont(["DIN Pro Medium", "Arial Unicode MS Regular"])
+            .textSize(12)
+            .textMaxWidth(8)
+            .textAnchor(.top)
+            .textOffset(x: 0, y: 1)
+            .textColor(theme.placeText)
+            .textHaloColor(theme.ground)
+            .textHaloWidth(1.4)
+            .textEmissiveStrength(1)
             .iconEmissiveStrength(1)
     }
 

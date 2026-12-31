@@ -27,6 +27,17 @@ final class AppearanceTests: XCTestCase {
         XCTAssertFalse(SunClock.isDay(at: try date("2026-12-21T11:00:00Z"), tromso))
     }
 
+    /// Chaque niveau en montre au moins autant que le précédent, et aucun ne cache ce qui sert à conduire.
+    func testDetailOnlyGrows() {
+        let levels = MapDetail.allCases.map { Set($0.layers.filter(\.isVisible).map(\.id)) }
+        XCTAssertTrue(levels[0].isStrictSubset(of: levels[1]))
+        XCTAssertTrue(levels[1].isStrictSubset(of: levels[2]))
+        XCTAssertFalse(MapDetail.light.hasFacades)
+        XCTAssertTrue(MapDetail.normal.hasFacades)
+        let needed: Set = ["route-line", "signals-icons", "cameras-icons", "turn-bubbles", "side-streets", "current-street", "buildings"]
+        XCTAssertTrue(needed.isDisjoint(with: MapDetail.light.layers.map(\.id)))
+    }
+
     func testTheZoneGivesARoughPlace() throws {
         let brussels = try XCTUnwrap(TimeZone(identifier: "Europe/Brussels"))
         XCTAssertEqual(SunClock.guess(from: brussels, at: try date("2026-07-01T12:00:00Z")).longitude, 15, accuracy: 0.1)
@@ -52,5 +63,8 @@ final class AppearanceTests: XCTestCase {
         appearance.look = .paper
         XCTAssertEqual(appearance.theme.name, MapTheme.paperNight.name)
         XCTAssertEqual(Appearance(store: store) { now }.look, .paper)
+        XCTAssertEqual(appearance.detail, .normal)
+        appearance.detail = .light
+        XCTAssertEqual(Appearance(store: store) { now }.detail, .light)
     }
 }

@@ -16,6 +16,7 @@ Prototype d'app iPhone de conduite : une carte 3D, claire le jour et sombre la n
 - Le choix de la voiture est purement visuel : aucune ne change la conduite
 - Apparence automatique, claire ou sombre : le lever et le coucher du soleil sont calculés sur l'iPhone
 - Quatre styles de carte au choix, chacun de jour et de nuit : Signature, Classique, Minimal, Maquette
+- Trois niveaux de détail, valables pour tous les styles : Épuré, Normal, Détaillé (gares, stations-service, parkings, hôpitaux, musées)
 - Six lieux de démo : Seattle, Bruxelles (centre et E40), Paris, New York, Vosges
 
 Les radars viennent d'OpenStreetMap et sont incomplets. Aucun n'est inclus pour la France. Les règles changent selon le pays.

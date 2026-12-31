@@ -18,7 +18,7 @@ final class Appearance {
     }
 
     static let shared = Appearance()
-    private static let key = "appearance", lookKey = "map-look"
+    private static let key = "appearance", lookKey = "map-look", detailKey = "map-detail"
 
     var mode: Mode {
         didSet {
@@ -31,6 +31,9 @@ final class Appearance {
             store.set(look.rawValue, forKey: Self.lookKey)
             update()
         }
+    }
+    var detail: MapDetail {
+        didSet { store.set(detail.rawValue, forKey: Self.detailKey) }
     }
     private(set) var theme = MapTheme.night
     /// Dernière position reçue, gardée en mémoire vive seulement.
@@ -45,6 +48,7 @@ final class Appearance {
         self.now = now
         mode = store.string(forKey: Self.key).flatMap(Mode.init) ?? .automatic
         look = store.string(forKey: Self.lookKey).flatMap(MapLook.init) ?? .signature
+        detail = store.string(forKey: Self.detailKey).flatMap(MapDetail.init) ?? .normal
         update()
     }
 

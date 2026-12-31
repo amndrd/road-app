@@ -16,6 +16,12 @@ final class CityAudit {
     @ObservationIgnored private var frames = 0
     @ObservationIgnored private var lateFrames = 0
     @ObservationIgnored private var longestFrame = 0.0
+    /// Moment de cette pause, en secondes depuis l'ouverture de la carte.
+    @ObservationIgnored private var longestFrameTime = 0.0
+    @ObservationIgnored private var start: CFTimeInterval = 0
+    /// Interroger toute une ville fige la carte jusqu'à 1,7 s dans le simulateur : ces images-là ne comptent pas.
+    @ObservationIgnored private var isAsking = false
+    @ObservationIgnored private var wasAsking = false
     @ObservationIgnored private var lastFrame: CFTimeInterval?
 
     func watch(_ map: MapboxMap, city: CityScene) async {
@@ -26,14 +32,19 @@ final class CityAudit {
             // La carte bouge entre deux questions : on cherche les immeubles du centre sur tout l'écran.
             let screen = UIScreen.main.bounds
             let middle = CGRect(x: screen.width * 0.15, y: screen.height * 0.3, width: screen.width * 0.7, height: screen.height * 0.55)
+            wasAsking = true
+            isAsking = true
+            let before = Set(await features(of: MapScene.ID.buildings, in: screen, of: map).compactMap(\.number))
             var seen = await footprints(in: middle, of: map)
-            let volumes = Set(await features(of: MapScene.ID.buildings, in: screen, of: map).compactMap(\.number))
+            // Avant et après : un immeuble sorti de l'écran entre-temps n'a pas disparu.
+            let volumes = before.union(await features(of: MapScene.ID.buildings, in: screen, of: map).compactMap(\.number))
             let facades = Set(await features(of: CityScene.ID.facades, in: screen, of: map).compactMap(\.number))
             var missing = 0
             for (id, place) in seen where !volumes.contains(id) && !facades.contains(id) {
                 // Un monument détaillé, comme l'Arc de Triomphe, remplace l'immeuble simple.
                 if await features(of: CityScene.ID.landmarks, in: place, of: map).isEmpty { missing += 1 } else { seen[id] = nil }
             }
+            isAsking = false
             checks += 1
             mostSeen = max(mostSeen, seen.count)
             // Le pire moment compte : un immeuble qui clignote n'est absent que d'un relevé.
@@ -41,18 +52,20 @@ final class CityAudit {
             if checks > Self.warmUp { mostMissing = max(mostMissing, missing) }
             report = "relevés \(checks) immeubles \(mostSeen) absents \(mostMissing) "
                 + "visibles \(seen.count) façades \(facades.intersection(seen.keys).count) coupés \(city.cutBuildings.count) "
-                + "images \(frames) retard \(lateFrames) pire \(Int(longestFrame * 1000)) zoom \(Int(map.cameraState.zoom * 10))"
+                + "images \(frames) retard \(lateFrames) pire \(Int(longestFrame * 1000)) vers \(Int(longestFrameTime)) zoom \(Int(map.cameraState.zoom * 10))"
             try? await Task.sleep(for: .milliseconds(400))
         }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        if let lastFrame {
+        defer { wasAsking = isAsking }
+        if let lastFrame, !wasAsking {
             let gap = link.timestamp - lastFrame
             frames += 1
             if gap > 0.05 { lateFrames += 1 }
-            longestFrame = max(longestFrame, gap)
+            if gap > longestFrame { (longestFrame, longestFrameTime) = (gap, link.timestamp - start) }
         }
+        if start == 0 { start = link.timestamp }
         lastFrame = link.timestamp
     }
 

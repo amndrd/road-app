@@ -43,6 +43,14 @@ enum MapBadges {
             .fixedSize())
     }
 
+    /// Repère discret, dans les teintes du texte de la carte.
+    static func place(_ place: MapPlace, _ theme: MapTheme) -> UIImage { kept(place.image, theme) { image(
+        Image(systemName: place.symbol)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(uiColor: theme.ground))
+            .frame(width: 20, height: 20)
+            .background(Color(uiColor: theme.placeText.mixed(with: theme.ground, 0.25)), in: Circle())) } }
+
     static let signal = image(
         VStack(spacing: 2) {
             Circle().fill(Color(red: 0.93, green: 0.27, blue: 0.24)).frame(width: 7, height: 7)

@@ -7,27 +7,35 @@ struct SettingsScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                title("Apparence")
-                HStack(spacing: 12) {
-                    ForEach(Appearance.Mode.allCases) { mode in
-                        card(mode.title, isSelected: appearance.mode == mode) { appearance.mode = mode } preview: { preview(mode) }
-                    }
-                }
-                note(explanation)
-                title("Style de carte").padding(.top, 10)
-                HStack(spacing: 10) {
-                    ForEach(MapLook.allCases) { look in
-                        card(look.title, isSelected: appearance.look == look) { appearance.look = look } preview: {
-                            TinyMap(theme: look.theme(isDay: appearance.isDay))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    title("Apparence")
+                    HStack(spacing: 12) {
+                        ForEach(Appearance.Mode.allCases) { mode in
+                            card(mode.title, isSelected: appearance.mode == mode) { appearance.mode = mode } preview: { preview(mode) }
                         }
                     }
+                    note(explanation)
+                    title("Style de carte").padding(.top, 10)
+                    HStack(spacing: 10) {
+                        ForEach(MapLook.allCases) { look in
+                            card(look.title, isSelected: appearance.look == look) { appearance.look = look } preview: {
+                                TinyMap(theme: look.theme(isDay: appearance.isDay))
+                            }
+                        }
+                    }
+                    note(appearance.look.summary)
+                    title("Niveau de détail").padding(.top, 10)
+                    Picker("Niveau de détail", selection: Bindable(appearance).detail) {
+                        ForEach(MapDetail.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    note(appearance.detail.summary)
                 }
-                note(appearance.look.summary)
-                Spacer(minLength: 0)
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollBounceBehavior(.basedOnSize)
             .background(Color(uiColor: MapTheme.current.ground))
             .navigationTitle("Réglages")
             .navigationBarTitleDisplayMode(.inline)
@@ -35,7 +43,7 @@ struct SettingsScreen: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
             }
         }
-        .presentationDetents([.height(530)])
+        .presentationDetents([.height(600)])
         // La carte garde ses vraies couleurs derrière : on juge un style sans fermer les réglages.
         .presentationBackgroundInteraction(.enabled)
         .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
@@ -63,7 +71,7 @@ struct SettingsScreen: View {
         Button(action: choose) {
             VStack(spacing: 6) {
                 preview()
-                    .frame(height: 92)
+                    .frame(height: 78)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(3)
                     .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)

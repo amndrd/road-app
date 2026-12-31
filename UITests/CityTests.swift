@@ -56,7 +56,7 @@ final class CityTests: XCTestCase {
         // en effaçait 13 en moyenne, et jusqu'à 121.
         XCTAssertLessThanOrEqual(final["absents", default: .max], 5, "Des immeubles ont disparu pendant les gestes : \(text)")
         // Le simulateur est moins régulier qu'un iPhone : on n'arrête ici que les vrais blocages.
-        XCTAssertLessThan(final["pire", default: .max], 1000, "La carte s'est figée : \(text)")
+        XCTAssertLessThan(final["pire", default: .max], 600, "La carte s'est figée : \(text)")
     }
 
     private func wait(for report: XCUIElement, upTo seconds: TimeInterval, until isGood: ([String: Int]) -> Bool) -> Bool {

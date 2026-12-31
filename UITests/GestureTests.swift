@@ -66,7 +66,7 @@ final class GestureTests: XCTestCase {
     func testChangingTheAppearanceWhileDriving() {
         let app = launch()
         app.buttons["Lecture"].tap()
-        for mode in ["Sombre", "Maquette", "Clair", "Signature", "Automatique"] {
+        for mode in ["Sombre", "Maquette", "Clair", "Signature", "Automatique", "Épuré", "Détaillé", "Normal"] {
             app.buttons["Réglages"].tap()
             let choice = app.buttons[mode]
             XCTAssertTrue(choice.waitForExistence(timeout: 5))

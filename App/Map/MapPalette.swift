@@ -34,6 +34,8 @@ enum MapPalette {
         /// De nuit, tous les gris et les verts de Mapbox sont reteintés. De jour, ils conviennent presque tels quels.
         var isDark = true
         var marking: Tone = (0.68, 0.74, 0.92)
+        /// Sur une route presque blanche, Mapbox trace ses marquages en gris neutre au lieu du blanc.
+        var hasGreyMarkings = false
         /// Lignes jaunes : presque fondues dans la route.
         var yellow: Tone = (0.55, 0.62, 0.84)
         /// Aéroports : Mapbox impose un bleu vif, qu'on prendrait pour de l'eau.
@@ -69,6 +71,8 @@ enum MapPalette {
                 if gap < Self.reach, !kept.contains(where: { Self.gap($0, (r, g, b)) < gap }) { return airport }
             }
             if !isDark {
+                // Avant les couleurs protégées : ce gris est très proche du sol, mais le sol est toujours un peu bleuté.
+                if hasGreyMarkings, high - low < 0.02, (0.6..<0.95).contains(high) { return marking }
                 // Terrain d'aéroport : un bleu très pâle, qui ferait penser à de l'eau.
                 if b == high, high > 0.94, (0.08...0.22).contains(saturation) { return airport }
                 if isKept(r, g, b) { return (r, g, b) }

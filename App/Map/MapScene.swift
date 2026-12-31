@@ -72,6 +72,8 @@ final class MapScene {
     private var registeredImages: Set<String> = []
     private var layerOrder = LayerOrder(wanted: [])
     private var lastOrderCheck = Date.distantPast
+    private var detail = MapDetail.normal
+    private var retry: Task<Void, Never>?
 
     init(map: MapboxMap, controller: DriveController, theme: MapTheme, size: CGSize) {
         self.map = map
@@ -94,6 +96,17 @@ final class MapScene {
         // Une carte plate, même de très loin : pas de globe.
         attempt { try map.setProjection(StyleProjection(name: .mercator)) }
         layerOrder = LayerOrder(wanted: map.allLayerIdentifiers.map(\.id))
+        show(Appearance.shared.detail)
+    }
+
+    /// Change le niveau de détail sans recharger la carte.
+    func show(_ detail: MapDetail) {
+        self.detail = detail
+        for layer in detail.layers {
+            attempt { try map.setLayerProperty(for: layer.id, property: "visibility", value: layer.isVisible ? "visible" : "none") }
+        }
+        drawnBlend = nil // les façades suivent au prochain dessin
+        redraw()
     }
 
     /// Quatre fois par seconde au plus : la lecture est rapide, et il n'y a presque jamais rien à déplacer.
@@ -322,7 +335,7 @@ final class MapScene {
         drawnBlend = rig.blend
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-vertical-scale", value: rig.buildingRise)
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-opacity", value: rig.buildingOpacity)
-        try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity)
+        try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity, hasFacades: detail.hasFacades)
         try map.setLayerProperty(for: ID.carLayer, property: "model-opacity", value: Self.fading(far: 0, near: rig.carPresence))
         try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.fading(far: 0, near: Self.hiddenCarOpacity * rig.carPresence))
         try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: Self.fading(far: 1, near: 1 - rig.carPresence))
@@ -331,11 +344,17 @@ final class MapScene {
         try map.setLayerProperty(for: ID.routeLine, property: "line-color", value: StyleColor(color).rawValue)
     }
 
+    /// Nom à chercher dans la carte, qui abrège : « Seneca St », « W 33rd St », « Rte des Crêtes ».
+    /// « Avenue de la Grande Armée » y devient « Av. de la Grande Armée » : on compare sans le premier mot.
+    static func mapName(of street: String) -> String {
+        let kind = ["Avenue ", "Boulevard "].first(where: street.hasPrefix) ?? ""
+        return [(" Street", " St"), (" Avenue", " Ave"), ("Route ", "Rte "), ("West ", "W "), ("East ", "E "), ("North ", "N "), ("South ", "S ")]
+            .reduce(String(street.dropFirst(kind.count))) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
+
     /// Rues proches de la voiture, sauf celle où l'on roule, déjà nommée sous la voiture.
     static func sideStreets(except street: String) -> Exp {
-        // La carte abrège les noms : « Seneca St », « Rte des Crêtes ».
-        let short = [(" Street", " St"), (" Avenue", " Ave"), ("Route ", "Rte ")]
-            .reduce(street) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+        let short = mapName(of: street)
         return Exp(.all) {
             Exp(.has) { "name" }
             Exp(.match) { Exp(.get) { "class" }; ["primary", "secondary", "tertiary", "street"]; true; false }
@@ -350,6 +369,20 @@ final class MapScene {
         ground?.dataDidLoad()
         streets?.dataDidLoad()
         roads?.dataDidLoad()
+        readAgainSoon()
+    }
+
+    /// À l'arrêt, plus aucune image ne relance la lecture : sans cela, un parc lu trop tôt resterait sans haies ni bancs.
+    private func readAgainSoon() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            // Un peu plus que le repos entre deux lectures du sol et des rues.
+            try? await Task.sleep(for: .seconds(4.5))
+            guard let self, !Task.isCancelled else { return }
+            retry = nil
+            ground?.update()
+            streets?.update { [city] in city?.buildings ?? [] }
+        }
     }
 
     #if DEBUG

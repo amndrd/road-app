@@ -41,6 +41,7 @@ final class CityScene {
     private var attempts: [Double: Int] = [:]
     private var isChecking = false
     private var lastCheck = Date.distantPast
+    private var landmarksHaveWindows = true
 
     init(map: MapboxMap, plane: LocalPlane) throws {
         self.map = map
@@ -90,14 +91,18 @@ final class CityScene {
         }
     }
 
-    /// Suit le passage entre la carte à plat et la 3D.
-    func draw(rise: Double, opacity: Double) throws {
+    /// Suit le passage entre la carte à plat et la 3D. Sans façades, les volumes simples posés derrière suffisent.
+    func draw(rise: Double, opacity: Double, hasFacades: Bool) throws {
         try map.setLayerProperty(for: ID.facades, property: "building-vertical-scale", value: rise)
-        try map.setLayerProperty(for: ID.facades, property: "building-opacity", value: opacity)
+        try map.setLayerProperty(for: ID.facades, property: "building-opacity", value: hasFacades ? opacity : 0)
         try map.setLayerProperty(for: ID.landmarks, property: "model-scale", value: [1, 1, rise])
         try map.setLayerProperty(for: ID.landmarks, property: "model-opacity", value: opacity)
+        if hasFacades != landmarksHaveWindows {
+            landmarksHaveWindows = hasFacades
+            try map.setLayerProperty(for: ID.landmarks, property: "model-color", value: Self.landmarkColor(hasWindows: hasFacades))
+        }
         // Les objets des toits n'arrivent qu'une fois les immeubles sortis du sol.
-        try map.setLayerProperty(for: ID.roofs, property: "model-opacity", value: min(max((rise - 0.85) / 0.15, 0), 1) * opacity)
+        try map.setLayerProperty(for: ID.roofs, property: "model-opacity", value: hasFacades ? min(max((rise - 0.85) / 0.15, 0), 1) * opacity : 0)
     }
 
     #if DEBUG
@@ -393,11 +398,11 @@ final class CityScene {
          byTint(colors.map(\.0))]
     }
 
-    private static var landmarkColor: [Any] {
+    private static func landmarkColor(hasWindows: Bool = true) -> [Any] {
         ["match", ["get", "part"],
          "roof", StyleColor(MapTheme.current.landmarkRoof).rawValue,
-         "window", StyleColor(MapTheme.current.window).rawValue,
-         "door", StyleColor(MapTheme.current.door).rawValue,
+         "window", StyleColor(hasWindows ? MapTheme.current.window : MapTheme.current.landmark).rawValue,
+         "door", StyleColor(hasWindows ? MapTheme.current.door : MapTheme.current.landmark).rawValue,
          StyleColor(MapTheme.current.landmark).rawValue]
     }
 
@@ -456,7 +461,7 @@ final class CityScene {
     /// Monuments connus, modélisés par Mapbox, dans nos couleurs et sans leurs reflets.
     private static var landmarkLayer: [String: Any] {
         ["id": ID.landmarks, "type": "model", "source": ID.landmarks, "minzoom": 14, "slot": "middle",
-         "paint": ["model-color": landmarkColor,
+         "paint": ["model-color": landmarkColor(),
                    "model-color-mix-intensity": 1,
                    // Certaines tours ont des vitres « métalliques », noires sans reflets : de jour, elles s'éclairent un peu.
                    "model-emissive-strength": ["match", ["get", "part"], "window", MapTheme.current.landmarkGlass, 0.05] as [Any],
