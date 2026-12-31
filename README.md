@@ -1,6 +1,6 @@
 # Road (nom provisoire)
 
-Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoise et une voiture vue de derrière. Elle suit votre vraie position, ou un trajet de démonstration.
+Prototype d'app iPhone de conduite : une carte 3D, claire le jour et sombre la nuit, un itinéraire bien visible et une voiture vue de derrière. Elle suit votre vraie position, ou un trajet de démonstration.
 
 ![Seattle, Paris et la route des Crêtes](docs/apercu.png)
 
@@ -13,7 +13,9 @@ Prototype d'app iPhone de conduite : une carte 3D sombre, un itinéraire turquoi
 - Ville vivante : villas, rangées, maisons de ville, immeubles et commerces reconnus à leur forme et à leurs voisins, monuments, arbres, parcs meublés, reflets sur l'eau
 - Flèches aux virages, noms de rues, feux et radars
 - Garage : 17 voitures low poly, couleurs de carrosserie, de bandes et de jantes au choix ; les roues tournent quand la voiture avance
-- Les voitures de circuit se regardent seulement : elles attendent le mode Course, réservé aux circuits fermés
+- Le choix de la voiture est purement visuel : aucune ne change la conduite
+- Apparence automatique, claire ou sombre : le lever et le coucher du soleil sont calculés sur l'iPhone
+- Quatre styles de carte au choix, chacun de jour et de nuit : Signature, Classique, Minimal, Maquette
 - Six lieux de démo : Seattle, Bruxelles (centre et E40), Paris, New York, Vosges
 
 Les radars viennent d'OpenStreetMap et sont incomplets. Aucun n'est inclus pour la France. Les règles changent selon le pays.
