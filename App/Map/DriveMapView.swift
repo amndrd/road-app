@@ -55,7 +55,7 @@ struct DriveMapView: View {
                                                  attributionButton: .init(margins: CGPoint(x: 10, y: 0))))
                 .onMapIdle { _ in stage.scene?.mapDidLoad() }
                 .onSourceDataLoaded { event in
-                    if event.sourceId == "streets", event.type == .tile { stage.scene?.streetsDidLoad() }
+                    if event.sourceId == "streets", event.type == .tile { stage.scene?.streetsDidLoad(event.tileId) }
                 }
                 .onStyleLoaded { _ in
                     guard let map = proxy.map else { return }
@@ -102,7 +102,7 @@ struct DriveMapView: View {
         DirectionalLight(id: "sun")
             .color(theme.sun)
             .intensity(theme.sunStrength)
-            .direction(azimuthal: 215, polar: 38)
+            .direction(azimuthal: 215, polar: theme.sunTilt)
             .castShadows(true)
             .shadowIntensity(theme.shadow)
         Atmosphere()
@@ -177,12 +177,16 @@ struct DriveMapView: View {
         Exp(.get) { "name" }
     }
 
+    /// Ce qui change à chaque image est découpé en grands carrés, précis à 6 cm : plus fins, il y en aurait des dizaines à refaire.
+    private static let liveZoom = 16.0
+
     /// Ligne redessinée en roulant ; `lineMetrics` permet d'y faire varier couleur et hauteur.
     private static func liveLine(_ id: String) -> GeoJSONSource {
         var source = GeoJSONSource(id: id)
         source.data = .featureCollection(FeatureCollection(features: []))
         source.lineMetrics = true
         source.tolerance = 0
+        source.maxzoom = liveZoom
         return source
     }
 
@@ -339,9 +343,15 @@ struct DriveMapView: View {
 
     // MARK: Voiture
 
+    private var positionSource: GeoJSONSource {
+        var source = GeoJSONSource(id: ID.position)
+        source.data = .feature(Feature(geometry: .point(Point(controller.start.car.coordinate))))
+        source.maxzoom = Self.liveZoom
+        return source
+    }
+
     @MapContentBuilder private var car: some MapContent {
-        GeoJSONSource(id: ID.position)
-            .data(.feature(Feature(geometry: .point(Point(controller.start.car.coordinate)))))
+        positionSource
         SymbolLayer(id: ID.glowLayer, source: ID.position)
             .iconImage("glow")
             .iconPitchAlignment(.map)

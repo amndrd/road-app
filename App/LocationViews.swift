@@ -37,16 +37,30 @@ struct LocationNotice: View {
             if let text {
                 Label(text, systemImage: "location.slash.fill")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
+                    .foregroundStyle(Color(uiColor: MapTheme.onScreen.controlText))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Color(uiColor: MapTheme.current.control).opacity(0.9), in: Capsule())
+                    .background(Color(uiColor: MapTheme.onScreen.control).opacity(0.9), in: Capsule())
                     .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.3), value: text)
         .padding(.top, 8)
         .allowsHitTesting(false)
+    }
+}
+
+/// Par-dessus la carte qui se prépare. Même allure que l'attente de la position : un seul écran, du lancement à la carte.
+struct OpeningVeil: View {
+    var body: some View {
+        VStack(spacing: 20) {
+            ProgressView().controlSize(.large)
+            Text("Recherche de votre position").font(.system(.title3, design: .rounded, weight: .bold))
+        }
+        .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
+        .tint(Color(uiColor: MapTheme.current.currentStreet))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: MapTheme.current.ground).ignoresSafeArea())
     }
 }
 

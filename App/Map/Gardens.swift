@@ -18,6 +18,8 @@ struct Gardens {
     var edges: [Double: [PlanePoint]] = [:]
     var plants: [Plant] = []
     var hedges: [[PlanePoint]] = []
+    /// Haies fines entre deux jardins mitoyens (voir `Courtyards`).
+    var fences: [[PlanePoint]] = []
     var pools: [[PlanePoint]] = []
 
     /// Part du sol bâtie au-delà de laquelle un quartier n'est plus fait de villas avec jardin.

@@ -6,6 +6,8 @@ import UIKit
 struct MapTheme {
     /// Thème choisi. Les écrans qui le lisent se mettent à jour quand il change.
     @MainActor static var current: MapTheme { Appearance.shared.theme }
+    /// Thème de la carte que l'on voit, pour les boutons posés dessus.
+    @MainActor static var onScreen: MapTheme { Appearance.shared.onScreen ?? current }
 
     var name = "nuit"
     var isDark = true
@@ -64,6 +66,8 @@ struct MapTheme {
     var sun = UIColor(hex: 0xFFF1E6)
     var sunStrength = 0.42
     var shadow = 0.26
+    /// Écart entre le soleil et la verticale, en degrés.
+    var sunTilt = 38.0
     /// Part des fenêtres allumées.
     var litWindows = 0.06
     var landmarkGlass = 0.05

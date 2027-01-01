@@ -27,15 +27,19 @@ struct LiveDrive {
     private var past: [(time: TimeInterval, place: PlanePoint, heading: Double)] = []
 
     private var lastReading: GPSReading
+    /// Position de la mesure d'avant.
+    private var lastPlace = PlanePoint(x: 0, y: 0)
     private var isStill = true
     /// Garée : on est à pied, chez soi ou au bureau. Un feu rouge n'est qu'un arrêt.
     private(set) var isParked = true
     private var hasDriven = false
     private var evidence = 0
+    /// Là où l'on a commencé à rouler, et la distance que l'allure annonce depuis.
+    private var departure = (place: PlanePoint(x: 0, y: 0), expected: 0.0)
     private var stoppedAt: TimeInterval?
     private var activity: Activity?
     private var bestAccuracy: Double
-    private let openedAt: TimeInterval
+    private var openedAt: TimeInterval
     /// Au-delà, ce n'est plus un piéton. En m/s, jamais affiché.
     private static let drivingSpeed = 3.5
     private var isCourseKnown = false
@@ -58,7 +62,8 @@ struct LiveDrive {
     private var laneOffset = 0.0
     private var lane: (offset: Double, bearing: Double)?
     private var lanePlace: PlanePoint?
-    private var namelessDistance = 0.0
+    /// Nom de la rue où l'on vient d'arriver, et distance parcourue depuis.
+    private var nextName = "", nextNameDistance = 0.0
 
     private var shown: PlanePoint
     private var isPlaced = false
@@ -79,6 +84,7 @@ struct LiveDrive {
         evidence = (start.speed ?? 0) >= Self.drivingSpeed ? 1 : 0
         place = plane.point(start.coordinate)
         landmark = place
+        departure.place = place
         shown = place
         heading = start.course ?? 0
         isCourseKnown = start.course != nil
@@ -89,6 +95,16 @@ struct LiveDrive {
     var isSettled: Bool {
         speed == 0 && (isPlaced || roads.roads.isEmpty) && (!isParked || isAtKerb) && abs(Angle.delta(from: frame.cameraBearing, to: frame.car.bearing)) < 0.05
     }
+
+    /// On roule déjà : l'écran ne doit pas faire attendre. Une allure annoncée ne suffit pas : en intérieur, le GPS en invente.
+    var isOnTheMove: Bool { !isParked }
+
+    /// La voiture est dans la bonne rue. À l'ouverture, la première position peut tomber une rue à côté : on laisse trois secondes au GPS.
+    var isFound: Bool {
+        guard isPlaced, let clock else { return false }
+        return isOnTheMove || bestAccuracy <= 15 || clock - openedAt > Self.settlingTime
+    }
+    private static let settlingTime = 3.0
 
     // MARK: Mesures
 
@@ -102,7 +118,9 @@ struct LiveDrive {
         guard reading.accuracy > 0, reading.accuracy <= Self.worstAccuracy, reading.time > lastReading.time else { return }
         let dt = reading.time - lastReading.time
         let measured = plane.point(reading.coordinate), moved = (measured - plane.point(lastReading.coordinate)).length
-        if moved / dt > Self.impossibleSpeed {
+        // À l'ouverture, une première position vague peut être loin de la vraie : cet écart-là n'est pas un déplacement.
+        let doubt = isWaiting ? reading.accuracy + lastReading.accuracy : 0
+        if (moved - doubt) / dt > Self.impossibleSpeed {
             // Un point aberrant isolé s'oublie ; s'il se confirme, c'est qu'on est vraiment ailleurs.
             if hasOutlier { isParked ? (lastReading = reading) : restart(at: reading) }
             hasOutlier.toggle()
@@ -110,6 +128,7 @@ struct LiveDrive {
         }
         hasOutlier = false
         let before = lastReading.speed ?? speed, now = reading.speed ?? moved / dt
+        lastPlace = plane.point(lastReading.coordinate)
         lastReading = reading
         // Longue absence : a-t-on roulé ou marché pendant que l'app était fermée ?
         let hasDrivenAway = dt > 6 && moved > 150 && (moved / dt > 2.5 || moved > 1500)
@@ -171,9 +190,22 @@ struct LiveDrive {
     private mutating func drives(_ reading: GPSReading, speed: Double, moved: Double, dt: TimeInterval) -> Bool {
         let isWalking = activity == .onFoot && speed < 7, enough = activity == .inVehicle ? 1.5 : Self.drivingSpeed
         // Le déplacement doit confirmer l'allure annoncée.
-        guard !isWalking, reading.accuracy <= 35, speed >= enough, moved > speed * min(dt, 3) * 0.4 else { evidence = 0; return false }
+        guard !isWalking, reading.accuracy <= 35, speed >= enough, moved > speed * min(dt, 3) * 0.4,
+              !isWaiting || reading.speed != nil else { evidence = 0; return false }
+        if evidence == 0 { departure = (lastPlace, 0) }
         evidence += 1
+        departure.expected += speed * dt
+        if isWaiting { return evidence >= (reading.accuracy <= 10 ? 2 : 3) && hasTravelled(to: reading) }
         return evidence >= 2 || dt > 6 && speed > 6
+    }
+
+    /// À l'ouverture, la position se corrige d'elle-même de plusieurs dizaines de mètres, ce qui ressemble à un départ.
+    /// Un vrai départ avance autant que l'allure mesurée le dit, et dans la direction annoncée.
+    private func hasTravelled(to reading: GPSReading) -> Bool {
+        let way = plane.point(reading.coordinate) - departure.place, far = departure.expected
+        guard reading.accuracy <= 25, way.length > max(reading.accuracy * 0.6, far * 0.5), way.length < far * 2 + reading.accuracy else { return false }
+        guard let course = reading.course else { return reading.accuracy <= 8 }
+        return abs(Angle.delta(from: course, to: way.bearing)) < 45
     }
 
     /// L'app s'est ouverte alors qu'on ne roule pas : on est sans doute dans un bâtiment, et la voiture dans la rue.
@@ -209,10 +241,12 @@ struct LiveDrive {
     /// Une fois garée, la voiture reste là même si l'on s'éloigne à pied.
     /// Seule exception : à l'ouverture, le GPS met quelques secondes à devenir précis.
     private mutating func waitParked(_ reading: GPSReading, at measured: PlanePoint) {
-        guard !hasDriven, reading.time - openedAt < 60, reading.accuracy < bestAccuracy * 0.7 else { return }
-        bestAccuracy = reading.accuracy
+        guard !hasDriven, reading.time - openedAt < 60,
+              reading.accuracy <= bestAccuracy * (reading.time - openedAt < Self.settlingTime ? 1.2 : 0.7) else { return }
+        bestAccuracy = min(bestAccuracy, reading.accuracy)
         guard (measured - place).length > 5 else { return }
         (place, past, isPlaced) = (measured, [], false)
+        frame.street = "" // le nom de la nouvelle rue s'affiche sans attendre
     }
 
     private mutating func course(of reading: GPSReading, at p: PlanePoint) -> Double? {
@@ -275,6 +309,10 @@ struct LiveDrive {
 
     /// `now` : même horloge que les mesures.
     mutating func advance(to now: TimeInterval) {
+        if clock == nil, now - openedAt > 2 {
+            // L'iPhone commence souvent par une position d'il y a quelques secondes : elle ne dit rien de la précision d'aujourd'hui.
+            (openedAt, bestAccuracy) = (now, Self.worstAccuracy)
+        }
         let dt = min(max(now - (clock ?? now), 0), 0.1)
         clock = now
         predict(dt, now: now)
@@ -352,11 +390,13 @@ struct LiveDrive {
         return (free + (onRoad - free) * grip, bearing, true)
     }
 
-    /// Une bretelle sans nom ne vide pas l'étiquette tout de suite.
+    /// Un nouveau nom attend quelques mètres : en traversant un carrefour ou en faisant demi-tour, on frôle d'autres rues.
+    /// Une bretelle sans nom ne vide pas l'étiquette tout de suite. À l'arrêt, seule une carte plus précise change le nom.
     private mutating func name(_ match: RoadNetwork.Match, grip: Double, travelled: Double) {
         guard grip > 0.4 else { return }
-        namelessDistance = match.name.isEmpty ? namelessDistance + travelled : 0
-        if !match.name.isEmpty || namelessDistance > 150 { frame.street = match.name }
+        if match.name == nextName { nextNameDistance += travelled } else { (nextName, nextNameDistance) = (match.name, 0) }
+        guard match.name != frame.street else { return }
+        if frame.street.isEmpty || isWaiting && hasNewRoads && !match.name.isEmpty || nextNameDistance > (match.name.isEmpty ? 150 : 20) { frame.street = match.name }
     }
 
     private mutating func chooseLane(_ match: RoadNetwork.Match, right: PlanePoint, travelled: Double) {
@@ -401,6 +441,8 @@ struct LiveDrive {
         spot = (target.place, target.bearing)
         isAtKerb = false
         frame.car = CarPose(coordinate: plane.coordinate(shown), bearing: target.bearing)
+        // Posée ailleurs avant même d'avoir roulé : la caméra est tout de suite derrière elle, sans tourner autour.
+        if isWaiting { frame.cameraBearing = target.bearing }
         frame.distance += 0.001
     }
 }

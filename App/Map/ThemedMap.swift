@@ -25,13 +25,17 @@ struct ThemedMap: View {
                 .zIndex(theme.name == shown.name ? 1 : 0)
             }
         }
+        .onAppear { Appearance.shared.onScreen = shown }
         .onChange(of: MapTheme.current.name) { prepare() }
         // Laisse à la ville le temps de se dessiner avant de la montrer.
         .task(id: nextIsReady ? next?.name : nil) {
             guard nextIsReady, next != nil else { return }
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: Self.fade)) { isFading = true }
+            for _ in 0..<50 where !Task.isCancelled && controller.nextScene?.isReady != true { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !Task.isCancelled, let coming = next else { return }
+            withAnimation(.easeInOut(duration: Self.fade)) {
+                isFading = true
+                Appearance.shared.onScreen = coming // les boutons changent avec la carte
+            }
             try? await Task.sleep(for: .seconds(Self.fade + 0.05))
             guard !Task.isCancelled, let theme = next else { return }
             (controller.scene, controller.nextScene) = (controller.nextScene, nil)

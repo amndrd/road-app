@@ -74,7 +74,7 @@ final class RoadReader {
                 let points = line.map(plane.point)
                 guard points.count > 1, zip(points, points.dropFirst()).contains(where: { isNear($0, $1, place) }) else { continue }
                 if leftHanded.contains(text("iso_3166_1")) { network.drivesOnLeft = true }
-                network.roads.append(.init(name: text("name").isEmpty ? text("ref") : text("name"), isOneWay: text("oneway") == "true",
+                network.roads.append(.init(name: text("name").isEmpty ? StreetName.number(text("ref")) : text("name"), isOneWay: text("oneway") == "true",
                                            isMinor: ["service", "track"].contains(text("class")), points: points))
             }
         }

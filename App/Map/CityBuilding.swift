@@ -119,7 +119,8 @@ struct CityBuilding {
 
     static let plinth = 0.6
 
-    var hasWindows: Bool { height - base > 3.5 && design != .shed }
+    /// Un grand bâtiment d'un seul niveau, parking ou auvent, a aussi des ouvertures : nu, il a l'air d'une dalle.
+    var hasWindows: Bool { height - base > (area > 250 ? 2.4 : 3.5) && design != .shed }
 
     /// Bâtiments entièrement pris dans un autre au moins aussi haut : dessinés deux fois, leurs toits se mélangeraient.
     static func hidden(_ buildings: some Collection<CityBuilding>) -> Set<Double> {
@@ -272,6 +273,23 @@ struct CityBuilding {
     // MARK: Toits
 
     struct RoofItem { var model: String; var point: PlanePoint; var height: Double; var bearing: Double }
+
+    /// Objets du toit : un seul d'habitude, plusieurs sur les très grands toits bas (gares, magasins, parkings), sinon vides.
+    func roofItems(waterTanks: Bool) -> [RoofItem] {
+        guard design == .hall, hasFlatRoof, pieces.count == 1, let main = pieces.first, Outline.area(main.outline) > 1200,
+              let long = main.walls.max(by: { ($0.1 - $0.0).length < ($1.1 - $1.0).length }) else { return roofItem(waterTanks: waterTanks).map { [$0] } ?? [] }
+        let side = long.1 - long.0, along = side * (1 / max(side.length, 0.01)), across = PlanePoint(x: -along.y, y: along.x)
+        let center = Outline.center(main.outline), gap = 24.0, reach = min(Int(extent(along: along) / gap), 8)
+        var items: [RoofItem] = []
+        for i in -reach...reach {
+            for j in -reach...reach where pick(5, salt: UInt64(100 + (i + 20) * 50 + j + 20)) < 2 {
+                let p = center + along * (Double(i) * gap) + across * (Double(j) * gap)
+                guard items.count < 12, [(7.0, 5.5), (7, -5.5), (-7, 5.5), (-7, -5.5)].allSatisfy({ Outline.contains(p + along * $0.0 + across * $0.1, main.outline) }) else { continue }
+                items.append(RoofItem(model: "roof-unit", point: p, height: height, bearing: along.bearing - 90))
+            }
+        }
+        return items
+    }
 
     /// Ventilation ou réservoir posé sur les toits plats assez grands.
     func roofItem(waterTanks: Bool) -> RoofItem? {

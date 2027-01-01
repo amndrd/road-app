@@ -74,6 +74,13 @@ final class MapScene {
     private var lastOrderCheck = Date.distantPast
     private var detail = MapDetail.normal
     private var retry: Task<Void, Never>?
+    /// La ville, les jardins et les rues sont à l'écran : on peut montrer la carte.
+    private(set) var isReady = false
+    private var idle: AnyCancelable?
+    private var isIdle = false
+    private var seenTiles: Set<String> = []
+    /// Façades et jardins apparaissent ensemble, en fondu : de 0 à 1.
+    private var presence = 0.0
 
     init(map: MapboxMap, controller: DriveController, theme: MapTheme, size: CGSize) {
         self.map = map
@@ -101,6 +108,47 @@ final class MapScene {
         attempt { try map.setProjection(StyleProjection(name: .mercator)) }
         layerOrder = LayerOrder(wanted: map.allLayerIdentifiers.map(\.id))
         show(Appearance.shared.detail)
+        prepare()
+    }
+
+    /// Attend que tout soit en place, puis montre façades et jardins d'un seul fondu. Sans réseau, on n'attend pas indéfiniment.
+    private func prepare() {
+        Task { [weak self] in
+            for _ in 0..<80 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self else { return }
+                // Cachée sous la carte d'un autre style, la ville n'a pas besoin de fondu.
+                if presence == 0, let visible = controller?.scene, visible !== self {
+                    (presence, drawnBlend) = (1, nil)
+                    redraw()
+                }
+                if isComplete { break }
+            }
+            // La carte finit de dessiner ce qu'elle vient de recevoir : les arbres arrivent en dernier.
+            let isHidden = self?.presence == 1
+            self?.waitForIdle()
+            for _ in 0..<(isHidden ? 15 : 3) where self?.isIdle != true { try? await Task.sleep(for: .milliseconds(100)) }
+            self?.isReady = true
+            for step in 1...15 where !isHidden {
+                guard let self else { return }
+                presence = Double(step) / 15
+                drawnBlend = nil
+                redraw()
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            self?.city?.isHurried = false
+            self?.ground?.isHurried = false
+            self?.streets?.isHurried = false
+        }
+    }
+
+    private func waitForIdle() {
+        idle = map.onMapIdle.observeNext { [weak self] _ in self?.isIdle = true }
+    }
+
+    private var isComplete: Bool {
+        guard let city, city.isDrawn else { return false }
+        return (ground?.isDrawn ?? true || map.cameraState.zoom <= 15) && (streets?.isDrawn ?? true || city.buildings.isEmpty)
     }
 
     /// Change le niveau de détail sans recharger la carte.
@@ -136,7 +184,7 @@ final class MapScene {
     /// Se cale sur l'autre carte, quand l'utilisateur explore librement.
     func show(_ view: CameraRig.View) {
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch))
-        ground?.update { [city] in city?.drawn ?? [] }
+        ground?.update(isReady: city?.isSettled ?? true) { [city] in city?.drawn ?? [] }
         city?.lookAround()
         streets?.update { [city] in city?.buildings ?? [] }
     }
@@ -179,7 +227,7 @@ final class MapScene {
         let view = rig.view(behind: frame.car.coordinate, bearing: frame.cameraBearing)
         map.setCamera(to: CameraOptions(center: view.center, padding: padding, zoom: view.zoom,
                                         bearing: view.bearing, pitch: view.pitch))
-        ground?.update { [city] in city?.drawn ?? [] }
+        ground?.update(isReady: city?.isSettled ?? true) { [city] in city?.drawn ?? [] }
         city?.lookAround()
         streets?.update { [city] in city?.buildings ?? [] }
         water?.update()
@@ -188,7 +236,7 @@ final class MapScene {
     /// Déplace la carte librement, le point touché restant sous le doigt.
     func move(by step: MapGesture.Step, canTilt: Bool) {
         defer {
-            ground?.update { [city] in city?.drawn ?? [] }
+            ground?.update(isReady: city?.isSettled ?? true) { [city] in city?.drawn ?? [] }
             city?.lookAround()
             streets?.update { [city] in city?.buildings ?? [] }
         }
@@ -244,6 +292,8 @@ final class MapScene {
         glow = drawnDistance == frame.distance ? lit : glow + (lit - glow) * 0.12
         carHeight = drawnDistance == frame.distance ? height : (carHeight ?? height) + (height - (carHeight ?? height)) * 0.15
         drawnDistance = frame.distance
+        ground?.clearView(of: plane.point(frame.car.coordinate), bearing: frame.cameraBearing + rig.turn,
+                          size: Self.magnification(at: Double(map.cameraState.zoom)) / Self.carMagnification)
         let translation: [Double] = [0, 0, carHeight ?? height]
         for layer in [ID.carLayer, ID.carGhost] {
             try map.setLayerProperty(for: layer, property: "model-translation", value: translation)
@@ -342,7 +392,8 @@ final class MapScene {
         drawnBlend = rig.blend
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-vertical-scale", value: rig.buildingRise)
         try map.setLayerProperty(for: ID.buildings, property: "fill-extrusion-opacity", value: rig.buildingOpacity)
-        try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity, hasFacades: detail.hasFacades)
+        try ground?.draw(rise: rig.buildingRise, presence: presence)
+        try city?.draw(rise: rig.buildingRise, opacity: rig.buildingOpacity * presence, hasFacades: detail.hasFacades)
         try map.setLayerProperty(for: ID.carLayer, property: "model-opacity", value: Self.fading(far: 0, near: rig.carPresence))
         try map.setLayerProperty(for: ID.carGhost, property: "model-opacity", value: Self.fading(far: 0, near: Self.hiddenCarOpacity * rig.carPresence))
         try map.setLayerProperty(for: ID.puckLayer, property: "icon-opacity", value: Self.fading(far: 1, near: 1 - rig.carPresence))
@@ -366,12 +417,15 @@ final class MapScene {
             Exp(.has) { "name" }
             Exp(.match) { Exp(.get) { "class" }; ["primary", "secondary", "tertiary", "street"]; true; false }
             Exp(.lt) { Exp(.distanceFromCenter); 0.9 }
+            Exp(.gt) { Exp(.abs) { Exp(.distanceFromCenter) }; 0.08 } // jamais à moitié caché derrière la voiture
             Exp(.not) { Exp(.inExpression) { short.isEmpty ? "?" : short; Exp(.get) { "name" } } }
         }
     }
 
     /// La carte vient de recevoir un morceau de rue ou de ville.
-    func streetsDidLoad() {
+    func streetsDidLoad(_ tile: CanonicalTileID?) {
+        // Donner une hauteur à un immeuble fait aussi annoncer son carré. Pendant l'ouverture, toute la ville serait relue plusieurs fois pour rien.
+        if !isReady, let tile, !seenTiles.insert("\(tile.z)/\(tile.x)/\(tile.y)").inserted { return }
         city?.dataDidLoad()
         ground?.dataDidLoad()
         streets?.dataDidLoad()
@@ -380,16 +434,22 @@ final class MapScene {
     }
 
     /// À l'arrêt, plus aucune image ne relance la lecture : sans cela, un parc lu trop tôt resterait sans haies ni bancs.
-    private func readAgainSoon() {
+    private func readAgainSoon(after delay: Double = 4.5) {
         guard retry == nil else { return }
         retry = Task { [weak self] in
             // Un peu plus que le repos entre deux lectures du sol et des rues.
-            try? await Task.sleep(for: .seconds(4.5))
+            try? await Task.sleep(for: .seconds(self?.isReady == false ? 0.3 : delay))
             guard let self, !Task.isCancelled else { return }
             retry = nil
-            ground?.update { [city] in city?.drawn ?? [] }
+            ground?.update(isReady: city?.isSettled ?? true) { [city] in city?.drawn ?? [] }
             streets?.update { [city] in city?.buildings ?? [] }
+            keepReading()
         }
+    }
+
+    /// Les jardins attendent que tous les bâtiments soient lus : sur un téléphone occupé, cela peut prendre plusieurs essais.
+    private func keepReading() {
+        if ground?.isWaiting == true || !isReady { readAgainSoon(after: 1.5) }
     }
 
     #if DEBUG
@@ -404,10 +464,11 @@ final class MapScene {
     func mapDidLoad() {
         lastOrderCheck = .distantPast
         keepLayerOrder()
-        ground?.update { [city] in city?.drawn ?? [] }
+        ground?.update(isReady: city?.isSettled ?? true) { [city] in city?.drawn ?? [] }
         city?.lookAround()
-        city?.checkFacades()
+        if presence == 1 { city?.checkFacades() }
         streets?.update { [city] in city?.buildings ?? [] }
+        keepReading()
         // Carte libre : on lit déjà tout ce qu'il faut autour de la voiture, inutile de ralentir les gestes.
         guard let drawnDistance, last?.rig.isFollowing == true else { return }
         lastHeightQuery = .distantPast

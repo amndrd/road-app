@@ -11,12 +11,15 @@ struct DriveScreen: View {
 
     var body: some View {
         ThemedMap(controller: controller)
+            .overlay { if controller.isOpening { OpeningVeil().transition(.opacity) } }
+            .animation(.easeInOut(duration: 0.6), value: controller.isOpening)
+            .task { await controller.open() }
             .overlay { MapTouches(controller: controller).ignoresSafeArea() }
             .overlay(alignment: .bottomTrailing) { cameraButtons }
             .overlay(alignment: .bottomLeading) { leadingButtons }
             .overlay(alignment: .bottom) { if !controller.isLive { playButton } }
             .overlay(alignment: .top) { if controller.isLive { LocationNotice(status: location.status) } }
-            .preferredColorScheme(MapTheme.current.isDark ? .dark : .light)
+            .preferredColorScheme(MapTheme.onScreen.isDark ? .dark : .light)
             .sheet(isPresented: $isGarageOpen) { GarageScreen(garage: garage) }
             .sheet(isPresented: $areSettingsOpen) { SettingsScreen() }
             .onDisappear { controller.stop() }
@@ -98,10 +101,10 @@ private struct RoundControl: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.system(size: 17, weight: .bold, design: .rounded))
-            .foregroundStyle(Color(uiColor: MapTheme.current.controlText))
+            .foregroundStyle(Color(uiColor: MapTheme.onScreen.controlText))
             .frame(width: 48, height: 48)
-            .background(Color(uiColor: MapTheme.current.control).opacity(0.88), in: Circle())
-            .overlay(Circle().stroke(Color(uiColor: MapTheme.current.controlText).opacity(0.14), lineWidth: 1))
+            .background(Color(uiColor: MapTheme.onScreen.control).opacity(0.88), in: Circle())
+            .overlay(Circle().stroke(Color(uiColor: MapTheme.onScreen.controlText).opacity(0.14), lineWidth: 1))
     }
 }
 

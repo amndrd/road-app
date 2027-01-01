@@ -15,7 +15,7 @@ Prototype d'app iPhone de conduite : une carte 3D, claire le jour et sombre la n
 - Garage : 17 voitures low poly, couleurs de carrosserie, de bandes et de jantes au choix ; les roues tournent quand la voiture avance
 - Le choix de la voiture est purement visuel : aucune ne change la conduite
 - Apparence automatique, claire ou sombre : le lever et le coucher du soleil sont calculés sur l'iPhone
-- Quatre styles de carte au choix, chacun de jour et de nuit : Signature, Classique, Minimal, Maquette
+- Trois styles de carte au choix, chacun de jour et de nuit : Signature, Classique, Minimal
 - Trois niveaux de détail, valables pour tous les styles : Épuré, Normal, Détaillé (gares, stations-service, parkings, hôpitaux, musées)
 - Six lieux de démo : Seattle, Bruxelles (centre et E40), Paris, New York, Vosges
 

@@ -11,6 +11,8 @@ final class DriveController {
     private(set) var is3D = true
     /// Vrai si le bouton de recentrage a une utilité.
     private(set) var canRecenter = false
+    /// Au lancement, la position se précise et la ville se dessine : on ne montre la carte qu'après.
+    private(set) var isOpening = false
 
     let trip: Trip
     /// Itinéraire à suivre ; absent en balade libre.
@@ -75,7 +77,20 @@ final class DriveController {
         arrows = []
         motion = .live(drive)
         start = drive.frame
+        isOpening = true
         play()
+    }
+
+    /// Se termine quand la carte peut être montrée. En roulant, la position suffit : le conducteur ne doit pas attendre.
+    func open() async {
+        let start = Date()
+        while isOpening, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard case .live(let drive) = motion else { break }
+            let isReady = drive.isFound && (drive.isOnTheMove || scene?.isReady == true) && scene != nil
+            if isReady || Date().timeIntervalSince(start) > (drive.isOnTheMove ? 2.5 : 5) { break }
+        }
+        isOpening = false
     }
 
     // MARK: Position réelle

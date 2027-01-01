@@ -266,6 +266,60 @@ final class LiveDriveTests: XCTestCase {
         XCTAssertEqual(walk.drive.frame.car.bearing, 90, accuracy: 0.5)
     }
 
+    /// La première position tombe une rue à côté : on attend, puis la voiture est posée d'un coup, nom et caméra compris.
+    func testTheMapWaitsForTheRightStreet() {
+        let plane = LocalPlane(origin: home)
+        var drive = LiveDrive(start: reading(plane, 0, 0, at: 0, accuracy: 45, course: nil, speed: 0)), clock = 0.0
+        drive.roads.roads = [road("Autre", (-900, 5), (900, 5)), road("Rue", (80, -900), (80, 900))]
+        func wait(_ seconds: Double) { for _ in 0..<Int(seconds * 60) { clock += 1.0 / 60; drive.advance(to: clock) } }
+        wait(1)
+        XCTAssertEqual(drive.frame.street, "Autre")
+        XCTAssertFalse(drive.isFound)
+        drive.receive(reading(plane, 75, 100, at: clock, accuracy: 12, course: nil, speed: 0))
+        wait(0.1)
+        XCTAssertTrue(drive.isFound)
+        XCTAssertEqual(drive.frame.street, "Rue")
+        XCTAssertEqual(Angle.delta(from: drive.frame.cameraBearing, to: drive.frame.car.bearing), 0, accuracy: 0.01)
+    }
+
+    /// Au fond d'un bâtiment, le GPS ne se précise jamais ; en roulant, le conducteur a besoin de la carte tout de suite.
+    func testTheMapNeverWaitsForLong() {
+        let plane = LocalPlane(origin: home)
+        for (speed, time) in [(0.0, 3.2), (12, 2.1)] {
+            var drive = LiveDrive(start: reading(plane, 0, 0, at: 0, accuracy: speed > 0 ? 20 : 45, course: 90, speed: speed))
+            drive.roads.roads = [road("Rue", (-900, 0), (900, 0))]
+            for image in 0...Int(time * 60) {
+                if speed > 0, image > 0, image % 60 == 0 {
+                    let now = Double(image) / 60
+                    drive.receive(reading(plane, speed * now, 0, at: now, accuracy: 20, course: 90, speed: speed))
+                }
+                drive.advance(to: Double(image) / 60)
+            }
+            XCTAssertTrue(drive.isFound)
+            XCTAssertEqual(drive.isOnTheMove, speed > 0)
+        }
+    }
+
+    /// Chez soi, la position se corrige par bonds, sans allure ou avec une allure inventée : ce n'est pas un départ.
+    /// La voiture reste garée dans la rue, et la carte attend la ville.
+    func testAPositionFindingItselfIsNotADeparture() {
+        let plane = LocalPlane(origin: home)
+        for (speed, course) in [(nil, nil), (5.0, nil), (5, 200)] as [(Double?, Double?)] {
+            // La première mesure date de quelques secondes.
+            var drive = LiveDrive(start: reading(plane, 0, 0, at: -8, accuracy: 12, course: course, speed: speed)), clock = 0.0
+            drive.roads.roads = [road("Rue", (-900, -30), (900, -30))]
+            drive.advance(to: 0)
+            XCTAssertFalse(drive.isFound)
+            for (x, y) in [(18.0, 4.0), (30, 12), (38, 20), (43, 14)] {
+                clock += 1
+                drive.receive(reading(plane, x, y, at: clock, accuracy: 18, course: course, speed: speed))
+                for image in 0..<60 { drive.advance(to: clock + Double(image) / 60) }
+                XCTAssertFalse(drive.isOnTheMove)
+            }
+            XCTAssertEqual(plane.point(drive.frame.car.coordinate).y, -30, accuracy: 2)
+        }
+    }
+
     /// Un bâtiment profond, à 90 m de la rue, alors qu'on marche en travers : la voiture est quand même dans la rue, dans le bon sens.
     func testOpeningDeepInsideABuildingPutsTheCarOnTheStreet() {
         let plane = LocalPlane(origin: home)
@@ -364,6 +418,26 @@ final class LiveDriveTests: XCTestCase {
         func slab(_ a: Double, _ b: Double) -> [PlanePoint] { [.init(x: a, y: -60), .init(x: b, y: -60), .init(x: b, y: 60), .init(x: a, y: 60), .init(x: a, y: -60)] }
         let map = LaneMap(surfaces: [slab(-7, 2), slab(1.5, 7)])
         XCTAssertEqual(try XCTUnwrap(lane(map, measured: 0)), 1.75, accuracy: 0.01)
+    }
+
+    func testOnlyNumbersSeenOnSignsAreShown() {
+        for ref in ["N4", "E411", "I 5", "12", "D 906A"] { XCTAssertEqual(StreetName.number(ref), ref) }
+        XCTAssertEqual(StreetName.number("E40;A3"), "E40")
+        for ref in ["A 004.466", "", "Bretelle", "123456"] { XCTAssertEqual(StreetName.number(ref), "") }
+    }
+
+    /// Dix mètres sur une autre rue, au passage d'un carrefour, ne changent pas l'étiquette.
+    func testAShortPieceOfAnotherStreetDoesNotChangeTheName() {
+        let plane = LocalPlane(origin: home)
+        var drive = LiveDrive(start: reading(plane, 0, 0, at: 0)), names: [String] = []
+        drive.roads.roads = [road("Longue", (-100, 0), (150, 0)), road("Courte", (150, 0), (160, 0)), road("Longue", (160, 0), (300, 0)), road("Suivante", (300, 0), (600, 0))]
+        for image in 0..<(45 * 60) {
+            let now = Double(image) / 60
+            if image % 60 == 0, image > 0 { drive.receive(reading(plane, now * 10, 0, at: now)) }
+            drive.advance(to: now)
+            if names.last != drive.frame.street { names.append(drive.frame.street) }
+        }
+        XCTAssertEqual(names.filter { !$0.isEmpty }, ["Longue", "Suivante"])
     }
 
     func testStreetNamesKeepOneLanguage() {

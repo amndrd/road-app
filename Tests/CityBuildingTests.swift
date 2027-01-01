@@ -22,6 +22,16 @@ final class CityBuildingTests: XCTestCase {
         XCTAssertEqual(wallLength(simple), 80, accuracy: 1e-6)
     }
 
+    /// Une gare ou un parking d'un seul niveau n'est pas une dalle nue ; une petite remise, si.
+    func testLowWideBuildingsGetOpeningsAndRoofItems() throws {
+        let hall = try XCTUnwrap(building([[square(0, 0, 50)]], height: 3, type: "parking"))
+        XCTAssertTrue(hall.hasWindows)
+        let items = hall.roofItems(waterTanks: false)
+        XCTAssertTrue(2...12 ~= items.count)
+        XCTAssertTrue(items.allSatisfy { Outline.contains($0.point, square(0, 0, 50)) })
+        XCTAssertFalse(try XCTUnwrap(building([[square(0, 0, 4)]], height: 3)).hasWindows)
+    }
+
     /// La cour reste vide, et aucun mur n'apparaît là où l'on a coupé.
     func testACourtyardIsCutIntoTouchingPieces() throws {
         for reversed in [false, true] {

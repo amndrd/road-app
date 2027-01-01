@@ -60,9 +60,12 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(Appearance(store: store) { now }.mode, .light)
         appearance.mode = .dark
         XCTAssertTrue(appearance.theme.isDark)
-        appearance.look = .paper
-        XCTAssertEqual(appearance.theme.name, MapTheme.paperNight.name)
-        XCTAssertEqual(Appearance(store: store) { now }.look, .paper)
+        appearance.look = .classic
+        XCTAssertEqual(appearance.theme.name, MapTheme.classicNight.name)
+        XCTAssertEqual(Appearance(store: store) { now }.look, .classic)
+        // Un style retiré de l'app : on revient à Signature.
+        store.set("paper", forKey: "map-look")
+        XCTAssertEqual(Appearance(store: store) { now }.look, .signature)
         XCTAssertEqual(appearance.detail, .normal)
         appearance.detail = .light
         XCTAssertEqual(Appearance(store: store) { now }.detail, .light)

@@ -14,6 +14,8 @@ final class CityScene {
 
     /// En dessous, on voit la ville de trop loin pour distinguer les fenêtres.
     nonisolated static let minimumZoom = 15
+    /// De petits carrés, d'environ 400 m : en envoyer un fige l'image bien moins longtemps qu'un grand.
+    private static let tileZoom = 16
     private static let roofModels = ["roof-unit", "roof-tank"]
 
     private let map: MapboxMap
@@ -36,6 +38,19 @@ final class CityScene {
     private var hasNewTile = false
     /// Quelques bâtiments attendent peut-être encore leur façade : on les envoie une fois la carte calme.
     private var isUnfinished = false
+    /// Une première lecture est finie ; des rues sont arrivées depuis la dernière.
+    private var hasRead = false, hasUnreadStreets = true
+    /// Tant que la ville n'est pas à l'écran, rien ne sert de ménager les images : on lit et on envoie sans pause.
+    var isHurried = true { didSet { if oldValue, !isHurried, !isRestored { (startsOver, hasNewData) = (true, true); updateSoon() } } }
+    /// Pendant l'ouverture, la carte donne d'abord des contours simplifiés : chaque lecture repart de zéro, et une dernière suit.
+    private var startsOver = true
+    private var isRestored = false
+    /// Tout le quartier a ses façades.
+    private(set) var isDrawn = false
+    /// Dernière ville lue. Changer de style recharge toute la carte : sans elle, les immeubles perdraient leurs fenêtres plusieurs secondes.
+    private static var remembered: (origin: CLLocationCoordinate2D, known: [Double: CityBuilding], shown: [Double: CityBuilding], heights: [Double: CityBuilding.SimpleHeight], settled: [Double: Bool], attempts: [Double: Int])?
+    /// Envois de façades interrompus pour lire la suite de la ville.
+    private var earlyStops = 0
     private var isBusy = false
     private var isWaiting = false
     /// Carrés dont la réponse se prépare : la carte les demande souvent deux fois de suite.
@@ -57,15 +72,15 @@ final class CityScene {
                 try map.addStyleModel(modelId: name, modelUri: url.absoluteString)
             }
         }
-        let zoom = UInt8(Self.minimumZoom)
+        let zoom = UInt8(Self.tileZoom)
         var source = CustomGeometrySource(id: ID.city, options: CustomGeometrySourceOptions(
             fetchTileFunction: { [weak self] id in Task { @MainActor in self?.open(CityTile(id)) } },
             // La carte annule aussi des carrés qu'elle affiche encore : `forgetFarTiles` s'en charge à sa place.
             cancelTileFunction: { _ in },
             minZoom: zoom, maxZoom: zoom, // Un seul niveau de détail : rien ne disparaît en zoomant.
-            tileOptions: TileOptions(tolerance: 0, tileSize: 512, buffer: 128, clip: false, wrap: false)))
+            tileOptions: TileOptions(tolerance: 0, tileSize: 256, buffer: 128, clip: false, wrap: false)))
         // Les quartiers sortis de l'écran restent prêts : en y revenant, leurs façades sont déjà là.
-        source.tileCacheBudget = .tiles(120)
+        source.tileCacheBudget = .tiles(480)
         try map.addSource(source)
         // Mapbox n'accepte pas de modèles 3D dans les carrés : les objets des toits ont leur propre source, légère.
         var roofs = GeoJSONSource(id: ID.roofs)
@@ -77,6 +92,14 @@ final class CityScene {
         try map.addLayer(with: Self.landmarkLayer, layerPosition: above)
         try map.addLayer(with: Self.facadeLayer, layerPosition: above)
         try varyTrees()
+        restore()
+    }
+
+    private func restore() {
+        guard let old = Self.remembered, old.origin.latitude == plane.origin.latitude, old.origin.longitude == plane.origin.longitude else { return }
+        (isRestored, startsOver) = (true, false)
+        (known, shown, settled, attempts) = (old.known, old.shown, old.settled, old.attempts)
+        setHeights(old.heights)
     }
 
     private static var treeShape: [Any] {
@@ -91,7 +114,7 @@ final class CityScene {
         for (property, value) in [
             "model-id": Self.treeShape,
             "model-rotation": [0, 0, ["*", 33, number]],
-            "model-scale": [size, size, size]
+            "model-scale": GroundScene.treeScale(size)
         ] as [String: [Any]] {
             try map.setLayerProperty(for: MapScene.ID.trees, property: property, value: value)
         }
@@ -131,6 +154,10 @@ final class CityScene {
         return cut
     }
     #endif
+
+    /// Tous les bâtiments que la carte a donnés sont lus. Leurs façades, envoyées une à une, peuvent prendre encore vingt secondes :
+    /// les jardins n'ont pas à les attendre.
+    var isSettled: Bool { hasRead && !hasUnreadStreets }
 
     /// Bâtiments lus jusqu'ici.
     var buildings: [CityBuilding] { Array(known.values) }
@@ -187,6 +214,7 @@ final class CityScene {
     /// À appeler quand la carte a fini de recevoir un morceau de rue ou de ville.
     func dataDidLoad() {
         hasNewData = true
+        hasUnreadStreets = true
         updateSoon()
     }
 
@@ -194,7 +222,7 @@ final class CityScene {
         guard !isWaiting else { return }
         isWaiting = true
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(self?.isHurried == true ? 0.25 : 1))
             self?.isWaiting = false
             self?.update()
         }
@@ -203,14 +231,17 @@ final class CityScene {
     /// Chaque lecture de la carte ralentit une image : on ne relit que s'il y a du nouveau.
     private func update() {
         guard hasNewData || hasNewTile || isUnfinished else { return }
-        guard !isBusy, !tiles.isEmpty, Date().timeIntervalSince(lastQuery) > Self.pause else { return updateSoon() }
+        guard !isBusy, !tiles.isEmpty, Date().timeIntervalSince(lastQuery) > (isHurried ? 0.2 : Self.pause) else { return updateSoon() }
         isBusy = true
         let mustRead = hasNewData, isLast = !hasNewData && !hasNewTile
         isUnfinished = !isLast
         (hasNewData, hasNewTile) = (false, false)
+        if mustRead { (hasRead, hasUnreadStreets) = (false, false) }
         let place = plane.point(map.cameraState.center)
         forgetFarTiles(from: place)
-        let plane = plane, tiles = tiles, known = known, shown = shown, settled = settled, attempts = attempts
+        let isFresh = startsOver && mustRead
+        if !isHurried { startsOver = false }
+        let plane = plane, tiles = tiles, known = isFresh ? [:] : known, shown = shown, settled = isFresh ? [:] : settled, attempts = attempts
         // La première lecture rapporte tout le quartier, les suivantes seulement ce qui est nouveau.
         // Un immeuble vu de loin a un contour simplifié : on le relit une fois en s'approchant.
         let parts = settled.isEmpty ? 13 : 4
@@ -222,7 +253,7 @@ final class CityScene {
             if mustRead {
                 for part in 0..<parts {
                     await found += self?.readBuildings(part: part, of: parts, except: skipped) ?? []
-                    try? await Task.sleep(for: .milliseconds(25))
+                    try? await Task.sleep(for: .milliseconds(self?.isHurried == true ? 4 : 25))
                 }
                 shops = await self?.readShops() ?? []
             }
@@ -250,9 +281,11 @@ final class CityScene {
             self?.known = buildings
             let hasMore = volumes.count != self?.shown.count
             self?.replace(volumes, since: tiles)
+            self?.hasRead = true
             if hasMore { self?.onBuildings?() }
             self?.setHeights(heights)
             self?.settled = complete
+            if let self, !self.startsOver { Self.remembered = (plane.origin, buildings, volumes, heights, complete, self.attempts) }
             await self?.show(changes)
         }
     }
@@ -305,12 +338,21 @@ final class CityScene {
 
     private func show(_ changes: [(CityTile, [Double: CityBuilding], [Feature])]) async {
         for (tile, buildings, features) in changes where tiles[tile] != nil {
+            // Au démarrage, les rues arrivent par vagues : on lit d'abord toute la ville. Les carrés laissés de côté partent à la lecture suivante.
+            if hasUnreadStreets, earlyStops < 3 {
+                earlyStops += 1
+                lastQuery = .distantPast
+                isBusy = false
+                isUnfinished = true
+                return updateSoon()
+            }
             tiles[tile] = buildings
             try? map.setCustomGeometrySourceTileData(forSourceId: ID.city, tileId: tile.canonical, features: features)
             // Un carré à la fois : la carte garde le temps d'afficher les images suivantes.
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: .milliseconds(isHurried ? 12 : 60))
         }
-        if !changes.isEmpty { showRoofs() }
+        if !changes.isEmpty || !isDrawn { showRoofs() }
+        if !hasUnreadStreets, !hasNewTile, !isUnfinished { isDrawn = true }
         lastQuery = Date()
         isBusy = false
         if isUnfinished { updateSoon() }
@@ -423,11 +465,12 @@ final class CityScene {
     private func showRoofs() {
         let buildings = tiles.values.reduce(into: [Double: CityBuilding]()) { $0.merge($1) { a, _ in a } }
         let waterTanks = plane.origin.longitude < -70 && plane.origin.longitude > -80
-        let features = buildings.values.compactMap { building -> Feature? in
-            guard let item = building.roofItem(waterTanks: waterTanks) else { return nil }
-            var feature = Feature(geometry: .point(Point(plane.coordinate(item.point))))
-            feature.properties = ["model": .string(item.model), "height": .number(building.facadeHeight), "bearing": .number(item.bearing)]
-            return feature
+        let features = buildings.values.flatMap { building in
+            building.roofItems(waterTanks: waterTanks).map { item in
+                var feature = Feature(geometry: .point(Point(plane.coordinate(item.point))))
+                feature.properties = ["model": .string(item.model), "height": .number(building.facadeHeight), "bearing": .number(item.bearing)]
+                return feature
+            }
         }
         map.updateGeoJSONSource(withId: ID.roofs, geoJSON: .featureCollection(FeatureCollection(features: features)))
     }

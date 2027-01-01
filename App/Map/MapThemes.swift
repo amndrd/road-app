@@ -16,8 +16,10 @@ extension MapTheme {
         theme.ambient = UIColor(hex: 0xEEF3FF)
         theme.ambientStrength = 0.7
         theme.sun = UIColor(hex: 0xFFF4E2)
-        theme.sunStrength = 0.5
-        theme.shadow = 0.3
+        theme.sunStrength = 0.44
+        // Mapbox découpe le bord des ombres en escalier : courtes et légères, elles laissent une rue claire nette.
+        theme.shadow = 0.18
+        theme.sunTilt = 25
         theme.litWindows = 0
         theme.landmarkGlass = 0.6
         theme.route = UIColor(hex: 0x2F7DF6)
@@ -61,7 +63,7 @@ extension MapTheme {
     }
 
     #if DEBUG
-    static let drafts: [String: MapTheme] = Dictionary(uniqueKeysWithValues: [night, ivory, mist, sunny, classicDay, classicNight, minimalDay, minimalNight, paperDay, paperNight].map { ($0.name, $0) })
+    static let drafts: [String: MapTheme] = Dictionary(uniqueKeysWithValues: [night, ivory, mist, sunny, classicDay, classicNight, minimalDay, minimalNight].map { ($0.name, $0) })
     #endif
 
     static func colors(_ values: Int...) -> [UIColor] { values.map { UIColor(hex: $0) } }

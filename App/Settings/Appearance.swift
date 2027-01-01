@@ -36,6 +36,8 @@ final class Appearance {
         didSet { store.set(detail.rawValue, forKey: Self.detailKey) }
     }
     private(set) var theme = MapTheme.night
+    /// Thème de la carte visible : il suit `theme` avec quelques instants de retard, le temps que la nouvelle carte soit prête.
+    var onScreen: MapTheme?
     /// Dernière position reçue, gardée en mémoire vive seulement.
     @ObservationIgnored var place: CLLocationCoordinate2D? {
         didSet { if oldValue == nil { update() } }

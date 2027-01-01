@@ -16,6 +16,9 @@ final class StreetScene {
     private var lastUpdate = Date.distantPast
     private var hasNews = true
     private var isBusy = false
+    /// Voir `CityScene.isHurried`.
+    var isHurried = true
+    private(set) var isDrawn = false
 
     init(map: MapboxMap, plane: LocalPlane) throws {
         self.map = map
@@ -39,7 +42,7 @@ final class StreetScene {
 
     /// À appeler souvent : ne calcule que s'il y a du nouveau, et hors du fil d'affichage.
     func update(buildings: () -> [CityBuilding]) {
-        guard !isBusy, Date().timeIntervalSince(lastUpdate) > 4, map.sourceExists(withId: MapScene.ID.detailedRoads) else { return }
+        guard !isBusy, Date().timeIntervalSince(lastUpdate) > (isHurried ? 0.4 : 4), map.sourceExists(withId: MapScene.ID.detailedRoads) else { return }
         let place = plane.point(map.cameraState.center)
         guard hasNews || (lastPlace.map { (place - $0).length > 200 } ?? true), map.cameraState.zoom > 15.5 else { return }
         let known = buildings()
@@ -78,6 +81,7 @@ final class StreetScene {
             onKerbs?(kerbs)
             map.updateGeoJSONSource(withId: Self.source, geoJSON: .featureCollection(over))
             map.updateGeoJSONSource(withId: Self.underRails, geoJSON: .featureCollection(under))
+            isDrawn = true
         }
     }
 

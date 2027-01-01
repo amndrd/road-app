@@ -2,7 +2,7 @@ import UIKit
 
 /// Styles de carte au choix, chacun en version de jour et de nuit.
 enum MapLook: String, CaseIterable, Identifiable {
-    case signature, classic, minimal, paper
+    case signature, classic, minimal
 
     var id: Self { self }
 
@@ -11,7 +11,6 @@ enum MapLook: String, CaseIterable, Identifiable {
         case .signature: "Signature"
         case .classic: "Classique"
         case .minimal: "Minimal"
-        case .paper: "Maquette"
         }
     }
 
@@ -20,7 +19,6 @@ enum MapLook: String, CaseIterable, Identifiable {
         case .signature: "Les couleurs de l'app : pastel le jour, bleu nuit le soir."
         case .classic: "Les repères habituels : grands axes jaunes, parcs verts, eau bleue."
         case .minimal: "Des gris très doux, et une seule couleur vive : l'itinéraire."
-        case .paper: "Papier et bois clair le jour, sous une lampe la nuit."
         }
     }
 
@@ -29,7 +27,6 @@ enum MapLook: String, CaseIterable, Identifiable {
         case .signature: isDay ? .mist : .night
         case .classic: isDay ? .classicDay : .classicNight
         case .minimal: isDay ? .minimalDay : .minimalNight
-        case .paper: isDay ? .paperDay : .paperNight
         }
     }
 }
@@ -268,138 +265,5 @@ extension MapTheme {
         $0.materials["Wood"] = 0x625D57
         $0.materials["Stone"] = 0x6D7076
         $0.materials["Water"] = 0x3B5670
-    }
-
-    /// Maquette, de jour : papier blanc et kraft sur un plateau de bois clair.
-    static let paperDay = day("maquette") {
-        $0.sun = UIColor(hex: 0xFFEFD6)
-        $0.sunStrength = 0.55
-        $0.ground = UIColor(hex: 0xFAF4EA)
-        $0.fog = UIColor(hex: 0xF3E9DA)
-        $0.buildings = colors(0xF1E9DC, 0xE4D3BB, 0xF4EEE4, 0xE9DDCB)
-        $0.roofs = colors(0xFBF6ED, 0xE9D6BB, 0xFDFAF4, 0xD9BE9C)
-        $0.volumes = colors(0xF5EEE2, 0xE6D4BB, 0xF8F3EA, 0xE0CBAF)
-        $0.window = UIColor(hex: 0xB7A288)
-        $0.door = UIColor(hex: 0xA27C57)
-        $0.landmark = UIColor(hex: 0xE3CBA8)
-        $0.landmarkRoof = UIColor(hex: 0xCDA97E)
-        $0.land = UIColor(hex: 0xEADCC6)
-        $0.paving = UIColor(hex: 0xE1D0B6)
-        $0.plaza = UIColor(hex: 0xE5D6BE)
-        $0.footprint = UIColor(hex: 0xE1D0B6)
-        $0.street = UIColor(hex: 0xC4AE92)
-        $0.road = UIColor(hex: 0xC8B398)
-        $0.trunk = UIColor(hex: 0xB89F80)
-        $0.motorway = UIColor(hex: 0xAE9372)
-        $0.path = UIColor(hex: 0xD8C5A8)
-        $0.runway = UIColor(hex: 0xC9B79E)
-        $0.taxiway = UIColor(hex: 0xD9C9B1)
-        $0.border = UIColor(hex: 0x9C8668)
-        $0.route = UIColor(hex: 0xD9602F)
-        $0.routeFlat = UIColor(hex: 0xD9602F)
-        $0.routeEdge = UIColor(hex: 0x9C3F1A)
-        $0.travelled = UIColor(hex: 0xA79B8C)
-        $0.currentStreet = UIColor(hex: 0xB84E24)
-        $0.turnBubble = UIColor(hex: 0xA9441D)
-        $0.puck = UIColor(hex: 0xD0562A)
-        $0.parkText = UIColor(hex: 0x66763F)
-        $0.placeText = UIColor(hex: 0x43342A)
-        $0.countryText = UIColor(hex: 0x84705B)
-        $0.controlText = UIColor(hex: 0x4A382B)
-        $0.sideStreetEdge = UIColor(hex: 0xD8C8B0)
-        $0.sideStreetText = UIColor(hex: 0x57463A)
-        $0.glow = UIColor(hex: 0xF5A878)
-        $0.stand = UIColor(hex: 0xD6B98F)
-        green(&$0, grass: 0xCDD0A4, lawn: 0xC4C997, wood: 0xA0AA74, garden: 0xD6D8B2, hedge: 0x98A56E)
-        water(&$0, deep: 0xA9C6C9, shallow: 0xBFD6D7, shore: 0xE4EEEC)
-        $0.palette.marking = (0.99, 0.96, 0.91)
-        $0.palette.yellow = (0.95, 0.89, 0.8)
-        $0.palette.airportSource = (0.996, 0.851, 0.702)
-        $0.palette.airport = (0.9, 0.84, 0.75)
-        $0.palette.hedge = (0.6, 0.65, 0.43)
-        $0.palette.grey = (0.68, 0.6, 0.5)
-        $0.palette.edge = (0.77, 0.68, 0.57)
-        $0.materials["LeafTop"] = 0xB4BC86
-        $0.materials["Bark"] = 0xA47F5C
-        $0.materials["Bloom"] = 0xDDA98F
-        $0.materials["BloomTop"] = 0xEBC6B1
-        $0.materials["Petal"] = 0xE2AE95
-        $0.materials["Petal2"] = 0xEBD29B
-        $0.materials["Unit"] = 0xEFE6D8
-        $0.materials["UnitDark"] = 0xBFA98C
-        $0.materials["Wood"] = 0xC79F72
-        $0.materials["Stone"] = 0xE4D9C8
-        $0.materials["Water"] = 0xB4D0D2
-    }
-
-    /// Maquette, de nuit : le même plateau sous une lampe, bois sombre et papier ambré.
-    static let paperNight = evening("maquette-nuit") {
-        $0.ambient = UIColor(hex: 0xFFE6C8)
-        $0.ambientStrength = 0.58
-        $0.sun = UIColor(hex: 0xFFD9A8)
-        $0.sunStrength = 0.5
-        $0.ground = UIColor(hex: 0x241A14)
-        $0.fog = UIColor(hex: 0x32251C)
-        $0.buildings = colors(0x8A735B, 0x745B45, 0x947F68, 0x7F6750)
-        $0.roofs = colors(0xA68C70, 0x8A6D52, 0xB09980, 0x966F4E)
-        $0.volumes = colors(0x9A8167, 0x806650, 0xA48D75, 0x8B6B50)
-        $0.window = UIColor(hex: 0x4A3626)
-        $0.door = UIColor(hex: 0xFFCB85)
-        $0.landmark = UIColor(hex: 0x9A7A58)
-        $0.landmarkRoof = UIColor(hex: 0xB28D64)
-        $0.land = UIColor(hex: 0x3A2B21)
-        $0.paving = UIColor(hex: 0x4A382B)
-        $0.plaza = UIColor(hex: 0x503D2F)
-        $0.footprint = UIColor(hex: 0x594535)
-        $0.street = UIColor(hex: 0x7A6350)
-        $0.road = UIColor(hex: 0x6E5846)
-        $0.trunk = UIColor(hex: 0x86694C)
-        $0.motorway = UIColor(hex: 0x967350)
-        $0.path = UIColor(hex: 0x66523F)
-        $0.runway = UIColor(hex: 0x6B5745)
-        $0.taxiway = UIColor(hex: 0x544333)
-        $0.route = UIColor(hex: 0xFFA45C)
-        $0.routeFlat = UIColor(hex: 0xF58A3C)
-        $0.routeEdge = UIColor(hex: 0x5E2A10)
-        $0.travelled = UIColor(hex: 0xA39584)
-        $0.currentStreet = UIColor(hex: 0xB3571F)
-        $0.turnBubble = UIColor(hex: 0xFFD3A6)
-        $0.turnBubbleText = UIColor(hex: 0x3B2212)
-        $0.puck = UIColor(hex: 0xCF5F22)
-        $0.parkText = UIColor(hex: 0xC3C68C)
-        $0.placeText = UIColor(hex: 0xF6E9D8)
-        $0.countryText = UIColor(hex: 0xC5AE95)
-        $0.border = UIColor(hex: 0xA68C70)
-        $0.glow = UIColor(hex: 0xFFC48A)
-        $0.control = UIColor(hex: 0x2C2018)
-        $0.onAccent = UIColor(hex: 0x3A1E0B)
-        $0.stand = UIColor(hex: 0x5E4735)
-        $0.sideStreet = UIColor(hex: 0x453427)
-        $0.sideStreetEdge = UIColor(hex: 0x8D745B)
-        $0.sideStreetText = UIColor(hex: 0xF1E2CF)
-        $0.hillShadow = UIColor(hex: 0x1B120C)
-        $0.hillLight = UIColor(hex: 0x8E8455)
-        $0.hillAccent = UIColor(hex: 0x33281B)
-        green(&$0, grass: 0x5B5C38, lawn: 0x535533, wood: 0x3A3E24, garden: 0x656640, hedge: 0x7F8350)
-        water(&$0, deep: 0x2F4A50, shallow: 0x3C5C62, shore: 0x7FA09F)
-        $0.glint = UIColor(hex: 0xA9C4C0)
-        $0.palette.marking = (0.86, 0.76, 0.62)
-        $0.palette.yellow = (0.8, 0.66, 0.46)
-        $0.palette.airportSource = (0.239, 0.090, 0.031)
-        $0.palette.airport = (0.28, 0.215, 0.16)
-        $0.palette.hedge = (0.4, 0.41, 0.25)
-        $0.palette.foliage = (0.86, 0.88, 0.52)
-        $0.palette.grey = (0.34, 0.26, 0.19)
-        $0.materials["LeafTop"] = 0x989A60
-        $0.materials["Bark"] = 0x6E4F36
-        $0.materials["Bloom"] = 0xB67C62
-        $0.materials["BloomTop"] = 0xCD9A7F
-        $0.materials["Petal"] = 0xC68E74
-        $0.materials["Petal2"] = 0xD2B071
-        $0.materials["Unit"] = 0xA8937A
-        $0.materials["UnitDark"] = 0x5F4B39
-        $0.materials["Wood"] = 0x8E6845
-        $0.materials["Stone"] = 0x9C8A75
-        $0.materials["Water"] = 0x57797B
     }
 }
